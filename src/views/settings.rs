@@ -8,16 +8,16 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
     ui.scroll()
         .w_fill()
         .h_fill()
-        .p(20)
-        .gap(14)
+        .px(20)
+        .pb(20)
         .bg(pal.canvas_bg)
         .children(|ui| {
-            ui.text("设置")
-                .text_size(20)
-                .font_bold()
-                .text_color(pal.text_primary);
-
-            // Appearance & refresh
+            ui.column()
+                .w_fill()
+                .items_center()
+                .gap(14)
+                .children(|ui| {
+                    // Appearance & refresh
             section_card(ui, pal, "外观与刷新", |ui| {
                 row_item(
                     ui,
@@ -109,6 +109,22 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 if app.cfg.confirm_kill != prev_confirm {
                     app.cfg.save();
                 }
+
+                ui.row().w_fill().h(1).bg(pal.divider);
+
+                let prev_compact = app.cfg.kpi_compact;
+                row_item(
+                    ui,
+                    pal,
+                    "KPI 面板简洁模式",
+                    "开启后隐藏 KPI 卡片第 4 行硬件型号信息（默认开启）",
+                    |ui| {
+                        ui.switch(&mut app.cfg.kpi_compact, "");
+                    },
+                );
+                if app.cfg.kpi_compact != prev_compact {
+                    app.cfg.save();
+                }
             });
 
             // System integration: autostart, IFEO replace & custom global hotkey
@@ -168,7 +184,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         }
                     });
                     if let Some(err) = &app.hotkey_error {
-                        ui.text(err).text_size(12).text_color(pal.danger);
+                        ui.text(err).text_size(12).text_color(pal.danger_text);
                     }
                 });
             });
@@ -231,10 +247,15 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 ui.text("后端数据采集与视图逻辑模块原样复用自 Ray-lea/Argus (v0.9.2, commit fe40cfc07918d2ac4351ac3c384fc4f2dafc2396)，遵循 AGPL-3.0-or-later 协议。")
                     .text_size(12)
                     .text_color(pal.text_tertiary);
-                ui.text("仓库地址：https://github.com/Ray-lea/Argus")
+                ui.text("TaskMan 仓库：https://github.com/dhjz/taskman")
                     .text_size(12)
-                    .text_color(pal.accent);
+                    .font_bold()
+                    .text_color(pal.accent_text);
+                ui.text("上游模块：https://github.com/Ray-lea/Argus")
+                    .text_size(12)
+                    .text_color(pal.text_tertiary);
             });
+                });
         });
 }
 
@@ -242,9 +263,9 @@ fn section_card(ui: &mut Ui<'_>, pal: Palette, title: &str, body: impl FnOnce(&m
     ui.column()
         .w_fill()
         .max_w(820)
-        .p(16)
+        .p(18)
         .gap(12)
-        .rounded(10)
+        .rounded(12)
         .bg(pal.card_bg)
         .border(1.0, pal.border_soft)
         .children(|ui| {

@@ -12,15 +12,26 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
 
     let items = app.filtered_startup_items();
 
-    ui.column().w_fill().h_fill().children(|ui| {
-        ui.row()
-            .w_fill()
-            .h(40)
-            .px(12)
-            .gap(8)
-            .items_center()
-            .bg(pal.card_bg)
-            .children(|ui| {
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .px(16)
+        .pb(14)
+        .children(|ui| {
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .rounded(12)
+                .bg(pal.card_bg)
+                .border(1.0, pal.border_soft)
+                .children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .h(42)
+                        .px(14)
+                        .gap(8)
+                        .items_center()
+                        .children(|ui| {
                 ui.text(format!("启动项 ({})", items.len()))
                     .text_size(13)
                     .font_bold()
@@ -120,7 +131,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         }
                         ui.text(&it.name).text_size(12).text_color(pal.text_primary);
                         if !it.exists {
-                            ui.text("文件缺失").text_size(12).text_color(pal.danger);
+                            ui.text("文件缺失").text_size(12).text_color(pal.danger_text);
                         }
                     });
                 });
@@ -196,5 +207,6 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         if let Some((id, en)) = toggle_req {
             app.toggle_startup_item(&id, en, waker);
         }
+        });
     });
 }

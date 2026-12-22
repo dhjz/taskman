@@ -106,8 +106,8 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     .bg(pal.ok_soft)
                     .items_center()
                     .children(|ui| {
-                        ui.icon(IconName::ShieldCheck).size(12).text_color(pal.ok);
-                        ui.text("管理员").text_size(12).text_color(pal.ok);
+                        ui.icon(IconName::ShieldCheck).size(12).text_color(pal.ok_text);
+                        ui.text("管理员").text_size(12).text_color(pal.ok_text);
                     });
             } else {
                 let (_, resp) = ui

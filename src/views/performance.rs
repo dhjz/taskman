@@ -26,14 +26,22 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         return;
     };
 
-    ui.row().w_fill().h_fill().children(|ui| {
-        ui.scroll()
-            .w(230)
-            .h_fill()
-            .p(10)
-            .gap(6)
-            .bg(pal.sidebar_bg)
-            .children(|ui| {
+    ui.row()
+        .w_fill()
+        .h_fill()
+        .px(16)
+        .pb(14)
+        .gap(12)
+        .children(|ui| {
+            ui.scroll()
+                .w(190)
+                .h_fill()
+                .p(10)
+                .gap(4)
+                .rounded(12)
+                .bg(pal.card_bg)
+                .border(1.0, pal.border_soft)
+                .children(|ui| {
                 let cpu_sub = format!(
                     "{} · {}",
                     fmt_percent_int(snap.system.cpu),
@@ -128,22 +136,22 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 }
             });
 
-        ui.column().w(1).h_fill().bg(pal.divider);
-
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(16)
-            .gap(12)
-            .bg(pal.canvas_bg)
-            .children(|ui| match app.perf_device {
-                PerfDevice::Cpu => render_cpu(app, ui, pal, &snap),
-                PerfDevice::Memory => render_memory(app, ui, pal, &snap),
-                PerfDevice::Disk(i) => render_disk(app, ui, pal, &snap, i),
-                PerfDevice::Nic(i) => render_nic(app, ui, pal, &snap, i),
-                PerfDevice::Gpu(i) => render_gpu(app, ui, pal, &snap, i),
-            });
-    });
+            ui.scroll()
+                .w_fill()
+                .h_fill()
+                .p(18)
+                .gap(14)
+                .rounded(12)
+                .bg(pal.card_bg)
+                .border(1.0, pal.border_soft)
+                .children(|ui| match app.perf_device {
+                    PerfDevice::Cpu => render_cpu(app, ui, pal, &snap),
+                    PerfDevice::Memory => render_memory(app, ui, pal, &snap),
+                    PerfDevice::Disk(i) => render_disk(app, ui, pal, &snap, i),
+                    PerfDevice::Nic(i) => render_nic(app, ui, pal, &snap, i),
+                    PerfDevice::Gpu(i) => render_gpu(app, ui, pal, &snap, i),
+                });
+        });
 }
 
 fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core::Snapshot) {
@@ -231,7 +239,7 @@ fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core
         ("句柄", sys.handle_count.to_string()),
         ("正常运行时间", fmt_uptime_compact(sys.uptime_ms)),
     ];
-    spec_grid(ui, pal, &metrics);
+    spec_grid(ui, pal, &metrics, 4);
 }
 
 fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core::Snapshot) {
@@ -275,7 +283,7 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
             mem.form_factor.clone().unwrap_or_else(|| "—".into()),
         ),
     ];
-    spec_grid(ui, pal, &metrics);
+    spec_grid(ui, pal, &metrics, 3);
 }
 
 fn render_disk(
@@ -320,7 +328,7 @@ fn render_disk(
             },
         ),
     ];
-    spec_grid(ui, pal, &metrics);
+    spec_grid(ui, pal, &metrics, 3);
 }
 
 fn render_nic(
@@ -389,7 +397,7 @@ fn render_nic(
         ),
         ("MAC 地址", n.info.mac.clone().unwrap_or_else(|| "—".into())),
     ];
-    spec_grid(ui, pal, &metrics);
+    spec_grid(ui, pal, &metrics, 3);
 }
 
 fn render_gpu(
@@ -445,14 +453,36 @@ fn render_gpu(
             g.info.driver_version.clone().unwrap_or_else(|| "—".into()),
         ),
     ];
-    spec_grid(ui, pal, &metrics);
+    spec_grid(ui, pal, &metrics, 3);
 }
 
 fn header(ui: &mut Ui<'_>, pal: Palette, left: &str, right: &str) {
     ui.row().w_fill().items_end().children(|ui| {
         ui.text(left).text_size(22).font_bold().text_color(pal.text_primary);
         ui.spacer();
-        ui.text(right).text_size(13).text_color(pal.text_secondary);
+        if !right.is_empty() {
+            let (_, resp) = ui
+                .row()
+                .px(8)
+                .py(3)
+                .gap(5)
+                .rounded(6)
+                .items_center()
+                .hover(|s| s.bg(pal.subtle_bg))
+                .children_with_response(|ui| {
+                    ui.text(right)
+                        .text_size(13)
+                        .text_color(pal.text_secondary)
+                        .tooltip("点击复制");
+                    ui.icon(cpui::IconName::Copy)
+                        .size(12)
+                        .text_color(pal.text_tertiary);
+                });
+            if resp.clicked() {
+                ui.copy_text(right);
+                ui.toast(format!("已复制：{right}")).tone(cpui::Tone::Success);
+            }
+        }
     });
 }
 
@@ -471,11 +501,14 @@ fn nav_item(
         .py(8)
         .gap(2)
         .rounded(8)
-        .bg(if active { pal.card_bg } else { pal.sidebar_bg })
-        .border(1.0, if active { pal.accent } else { pal.border_soft })
+        .bg(if active {
+            pal.accent_soft
+        } else {
+            pal.card_bg.alpha(0.0)
+        })
         .hover(|s| {
             if active {
-                s.bg(pal.card_bg)
+                s.bg(pal.accent_soft)
             } else {
                 s.bg(pal.subtle_bg)
             }
@@ -483,7 +516,14 @@ fn nav_item(
         .children_with_response(|ui| {
             ui.row().gap(6).items_center().children(|ui| {
                 ui.row().w(8).h(8).rounded(4).bg(dot);
-                ui.text(title).text_size(12).font_bold().text_color(pal.text_primary);
+                ui.text(title)
+                    .text_size(12)
+                    .font_bold()
+                    .text_color(if active {
+                        pal.accent_text
+                    } else {
+                        pal.text_primary
+                    });
             });
             ui.text(sub)
                 .text_size(12)
@@ -493,24 +533,72 @@ fn nav_item(
     resp.clicked()
 }
 
-fn spec_grid(ui: &mut Ui<'_>, pal: Palette, items: &[(&str, String)]) {
-    ui.flow().w_fill().gap(10).children(|ui| {
-        for (k, v) in items {
-            ui.column()
-                .w(180)
-                .p(10)
-                .gap(3)
-                .rounded(8)
-                .bg(pal.card_bg)
-                .border(1.0, pal.border_soft)
-                .children(|ui| {
-                    ui.text(*k).text_size(12).text_color(pal.text_tertiary);
-                    ui.text(v)
-                        .text_size(14)
-                        .font_bold()
-                        .text_color(pal.text_primary)
-                        .tabular_nums(true);
-                });
+fn spec_grid(ui: &mut Ui<'_>, pal: Palette, items: &[(&str, String)], cols: usize) {
+    let cols = cols.max(1);
+    ui.column().w_fill().children(|ui| {
+        for (ri, chunk) in items.chunks(cols).enumerate() {
+            if ri > 0 {
+                ui.row().w_fill().h(1).bg(pal.divider);
+            }
+            ui.row().w_fill().gap(20).py(7).children(|ui| {
+                for (k, v) in chunk {
+                    let copyable = matches!(
+                        *k,
+                        "IPv4 地址" | "IPv6 地址" | "MAC 地址"
+                    ) && !v.is_empty()
+                        && v != "—";
+                    if copyable {
+                        let (_, resp) = ui
+                            .column()
+                            .w_fill()
+                            .min_w(0)
+                            .px(4)
+                            .py(2)
+                            .mx(-4)
+                            .gap(2)
+                            .rounded(5)
+                            .hover(|s| s.bg(pal.subtle_bg))
+                            .children_with_response(|ui| {
+                                ui.row().w_fill().gap(4).items_center().children(|ui| {
+                                    ui.text(*k).text_size(11).text_color(pal.text_tertiary);
+                                    ui.icon(cpui::IconName::Copy)
+                                        .size(10)
+                                        .text_color(pal.text_tertiary);
+                                });
+                                ui.text(v)
+                                    .text_size(13)
+                                    .font_bold()
+                                    .text_color(pal.text_primary)
+                                    .tabular_nums(true)
+                                    .truncate()
+                                    .tooltip("点击复制");
+                            });
+                        if resp.clicked() {
+                            ui.copy_text(v);
+                            ui.toast(format!("已复制：{v}")).tone(cpui::Tone::Success);
+                        }
+                    } else {
+                        ui.column()
+                            .w_fill()
+                            .min_w(0)
+                            .py(2)
+                            .gap(2)
+                            .children(|ui| {
+                                ui.text(*k).text_size(11).text_color(pal.text_tertiary);
+                                ui.text(v)
+                                    .text_size(13)
+                                    .font_bold()
+                                    .text_color(pal.text_primary)
+                                    .tabular_nums(true)
+                                    .truncate();
+                            });
+                    }
+                }
+                // Fill trailing empty slots so the last row aligns with earlier rows
+                for _ in chunk.len()..cols {
+                    ui.column().w_fill().min_w(0);
+                }
+            });
         }
     });
 }

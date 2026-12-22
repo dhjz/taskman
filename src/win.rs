@@ -720,3 +720,51 @@ pub fn set_taskmgr_replaced(enable: bool) -> Result<bool, String> {
         Err("设置未生效，请以管理员身份重试".into())
     }
 }
+
+/// Applies native Windows 11 DWM rounded corners (DWMWCP_ROUND) to the main borderless window.
+pub fn apply_main_window_corners() {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let target_pid = lparam as u32;
+        let mut pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != target_pid {
+            return 1;
+        }
+        let len = unsafe { GetWindowTextLengthW(hwnd) };
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len as usize) + 1];
+        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        if title == "TaskMan" {
+            let pref: u32 = DWMWCP_ROUND as u32;
+            let _ = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    &pref as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                )
+            };
+            return 0;
+        }
+        1
+    }
+
+    let pid = unsafe { GetCurrentProcessId() };
+    unsafe {
+        EnumWindows(Some(enum_proc), pid as LPARAM);
+    }
+}

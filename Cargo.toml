@@ -1,6 +1,6 @@
 [package]
 name = "TaskMan"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.100.0"
 description = "TaskMan · 原生 Windows 任务管理器（Rust + CPUI 0.4.3 + Argus 后端）"

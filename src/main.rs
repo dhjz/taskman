@@ -49,11 +49,13 @@ fn main() -> Result<(), cpui::Error> {
     let cfg = config::AppConfig::load();
     let initial_appearance = cfg.theme.to_appearance();
     let start_hidden = args.iter().any(|a| a == "--hidden") || !cfg.show_on_startup;
+    let init_w = cfg.win_w;
+    let init_h = cfg.win_h;
     let app = app::TaskManApp::new(cfg, start_hidden);
 
     let mut options = Options::new("TaskMan")
-        .size(1340, 840)
-        .min_size(980, 620)
+        .size(init_w, init_h)
+        .min_size(880, 560)
         .centered()
         .decorations(false)
         .appearance(initial_appearance)

@@ -38,8 +38,11 @@ pub struct AppConfig {
     pub refresh_ms: u64,
     pub close_to_tray: bool,
     pub show_on_startup: bool,
-    pub show_detail_panel: bool,
+    pub win_w: u32,
+    pub win_h: u32,
     pub detail_panel_width: u32,
+    /// When true (default), KPI cards hide line 4 (hardware model/spec name) for a compact header.
+    pub kpi_compact: bool,
     pub group_processes: bool,
     /// Global wake hotkey text, e.g. "Ctrl+Alt+T". Empty disables global hotkey.
     pub global_hotkey: String,
@@ -64,8 +67,10 @@ impl Default for AppConfig {
             refresh_ms: 1000,
             close_to_tray: true,
             show_on_startup: true,
-            show_detail_panel: true,
+            win_w: 1160,
+            win_h: 740,
             detail_panel_width: 300,
+            kpi_compact: true,
             group_processes: true,
             global_hotkey: String::new(),
             confirm_kill: true,
@@ -97,6 +102,8 @@ impl AppConfig {
             if !matches!(cfg.refresh_ms, 500 | 1000 | 2000 | 5000) {
                 cfg.refresh_ms = 1000;
             }
+            cfg.win_w = cfg.win_w.clamp(880, 3840);
+            cfg.win_h = cfg.win_h.clamp(560, 2160);
             cfg.detail_panel_width = cfg.detail_panel_width.clamp(240, 480);
             return cfg;
         }

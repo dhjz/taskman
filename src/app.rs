@@ -588,7 +588,6 @@ impl TaskManApp {
         self.selected_pid = Some(pid);
         self.search = pid.to_string();
         self.page = Page::Processes;
-        self.cfg.show_detail_panel = true;
     }
 
     /// Builds grouped/sorted/filtered rows for the Processes virtualized table.
@@ -1030,6 +1029,17 @@ impl App for TaskManApp {
             ui.toast(msg).tone(tone);
         }
 
+        // Track non-maximized window dimensions so next launch restores the size (centered).
+        if !ui.window_maximized() {
+            let (ww, wh) = ui.window_size();
+            let rw = ww.round() as u32;
+            let rh = wh.round() as u32;
+            if rw >= 880 && rh >= 560 {
+                self.cfg.win_w = rw;
+                self.cfg.win_h = rh;
+            }
+        }
+
         let pal = Palette::from_theme(&ui.theme());
         views::render_root(self, ui, pal);
     }
@@ -1053,6 +1063,7 @@ impl App for TaskManApp {
             let init_hk = parse_hotkey(&self.cfg.global_hotkey).ok().flatten();
             self.tray_handle = Some(win::init_tray_and_wake(tx, app.waker(), init_hk));
             self.tray_rx = Some(rx);
+            win::apply_main_window_corners();
         }
 
         // Take latest snapshot from bounded 1-slot sampler buffer.
@@ -1196,6 +1207,7 @@ impl App for TaskManApp {
             self.tray_handle.take();
             true
         } else {
+            self.cfg.save();
             self.hide_requested = true;
             if let Some(w) = &self.ui_waker {
                 w.wake();

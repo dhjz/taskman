@@ -91,7 +91,7 @@ fn render_file_lock(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         .rounded(6)
                         .bg(pal.danger_soft)
                         .children(|ui| {
-                            ui.text(err).text_size(12).text_color(pal.danger);
+                            ui.text(err).text_size(12).text_color(pal.danger_text);
                         });
                 }
 

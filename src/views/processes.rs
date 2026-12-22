@@ -2,7 +2,8 @@ use cpui::{Align, IconName, Sizing, TableColumn, Tone, Ui};
 
 use crate::app::TaskManApp;
 use crate::format::{
-    fmt_bytes, fmt_mhz, fmt_percent, fmt_percent_int, fmt_rate, fmt_temp, fmt_watts,
+    disk_bus_zh, fmt_bytes, fmt_link_speed, fmt_mhz, fmt_percent, fmt_percent_int, fmt_rate,
+    fmt_temp, fmt_watts, nic_kind_zh,
 };
 use crate::model::{Page, PerfDevice, ProcessDisplayRow};
 use crate::theme::Palette;
@@ -10,29 +11,40 @@ use crate::theme::Palette;
 use super::detail_panel;
 
 pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
-    ui.column().w_fill().h_fill().children(|ui| {
-        // 5 real-time numeric KPI cards (NO sparklines, per design spec)
-        render_kpi_strip(app, ui, pal);
-        ui.row().w_fill().h(1).bg(pal.divider);
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .px(16)
+        .pb(14)
+        .gap(12)
+        .children(|ui| {
+            // Unified 5-column KPI + inline host-spec cards (aligned per column, 4 rows each)
+            render_kpi_strip(app, ui, pal);
 
-        // Main area: process table + optional resizable right detail panel
-        if app.cfg.show_detail_panel {
-            let mut dw = app.cfg.detail_panel_width as f32;
-            ui.resizable(&mut dw)
-                .size_second()
-                .min(250.0)
-                .max(460.0)
-                .min_rest(540.0)
-                .first(|ui| render_process_pane(app, ui, pal))
-                .second(|ui| detail_panel::render(app, ui, pal));
-            let new_w = dw.round() as u32;
-            if new_w != app.cfg.detail_panel_width {
-                app.cfg.detail_panel_width = new_w;
+            // Full-width process table; right process detail panel appears on demand when a process is selected.
+            if app.selected_process().is_some() {
+                let mut dw = app.cfg.detail_panel_width as f32;
+                ui.resizable(&mut dw)
+                    .size_second()
+                    .min(250.0)
+                    .max(460.0)
+                    .min_rest(520.0)
+                    .first(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .h_fill()
+                            .pr(10)
+                            .children(|ui| render_process_pane(app, ui, pal));
+                    })
+                    .second(|ui| detail_panel::render(app, ui, pal));
+                let new_w = dw.round() as u32;
+                if new_w != app.cfg.detail_panel_width {
+                    app.cfg.detail_panel_width = new_w;
+                }
+            } else {
+                render_process_pane(app, ui, pal);
             }
-        } else {
-            render_process_pane(app, ui, pal);
-        }
-    });
+        });
 }
 
 fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
@@ -53,9 +65,10 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
     let sys = &snap.system;
     let hw = &snap.hardware;
 
+    // CPU
     let cpu_pct = fmt_percent_int(sys.cpu);
     let cpu_temp = hw.cpu_sensors.as_ref().and_then(|s| s.history_celsius());
-    let cpu_sub = {
+    let cpu_unit = {
         let mut parts = Vec::new();
         parts.push(fmt_mhz(hw.cpu_mhz));
         if let Some(w) = hw.power.package {
@@ -66,7 +79,19 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         }
         parts.join(" · ")
     };
+    let cpu_line3 = format!(
+        "{}核 {}线程 · 基准 {}",
+        hw.cpu.cores,
+        hw.cpu.logical,
+        fmt_mhz(Some(hw.cpu.base_mhz))
+    );
+    let cpu_line4 = if hw.cpu.name.is_empty() {
+        "未知处理器".to_string()
+    } else {
+        hw.cpu.name.clone()
+    };
 
+    // Memory
     let mem_pct = if sys.mem_total > 0 {
         sys.mem_used as f32 / sys.mem_total as f32 * 100.0
     } else {
@@ -78,12 +103,27 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         "/ {:.1} GB",
         sys.mem_total as f64 / (1024.0 * 1024.0 * 1024.0)
     );
-    let mem_sub = format!(
+    let mem_line3 = format!(
         "可用 {} · 提交 {}",
         fmt_bytes(sys.mem_available),
         fmt_bytes(sys.commit_used)
     );
+    let mem_line4 = {
+        let mut parts = Vec::new();
+        parts.push(hw.memory.kind.as_deref().unwrap_or("RAM").to_string());
+        if let Some(sp) = hw.memory.speed {
+            parts.push(format!("{sp} MT/s"));
+        }
+        if hw.memory.slots_total > 0 {
+            parts.push(format!(
+                "插槽 {}/{}",
+                hw.memory.slots_used, hw.memory.slots_total
+            ));
+        }
+        parts.join(" · ")
+    };
 
+    // Disk (aggregate rate + primary disk metadata)
     let disk_read: u64 = hw.disks.iter().map(|d| d.read.unwrap_or(0)).sum();
     let disk_write: u64 = hw.disks.iter().map(|d| d.write.unwrap_or(0)).sum();
     let disk_active = hw
@@ -92,82 +132,158 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         .filter_map(|d| d.active)
         .reduce(f32::max)
         .unwrap_or(0.0);
-    let disk_sub = format!(
-        "活动 {} · 读 {} / 写 {}",
-        fmt_percent_int(disk_active),
-        fmt_rate(disk_read),
-        fmt_rate(disk_write)
-    );
+    let primary_disk = hw.disks.first();
+    let disk_badge = primary_disk.map(|d| fmt_bytes(d.info.size));
+    let disk_line3 = {
+        let mut parts = vec![format!("活动 {}", fmt_percent_int(disk_active))];
+        if let Some(d) = primary_disk {
+            if let Some(t) = d.temperature {
+                parts.push(fmt_temp(Some(t)));
+            }
+            parts.push(disk_bus_zh(d.info.bus, d.info.ssd).to_string());
+        }
+        parts.join(" · ")
+    };
+    let disk_line4 = primary_disk
+        .map(|d| {
+            if d.info.model.is_empty() {
+                format!("磁盘 {}", d.info.index)
+            } else {
+                d.info.model.clone()
+            }
+        })
+        .unwrap_or_else(|| "未检测到磁盘".into());
 
+    // Network (aggregate rate + primary active NIC metadata)
     let net_rx: u64 = hw.nics.iter().map(|n| n.rx).sum();
     let net_tx: u64 = hw.nics.iter().map(|n| n.tx).sum();
-    let net_sub = format!("收 {} · 发 {}", fmt_rate(net_rx), fmt_rate(net_tx));
+    let primary_nic = hw
+        .nics
+        .iter()
+        .max_by_key(|n| n.rx.saturating_add(n.tx))
+        .or_else(|| hw.nics.first());
+    let net_badge = primary_nic.map(|n| fmt_link_speed(n.info.link_speed));
+    let net_line3 = format!("收 {} · 发 {}", fmt_rate(net_rx), fmt_rate(net_tx));
+    let net_line4 = primary_nic
+        .map(|n| {
+            let name = if n.info.description.is_empty() {
+                &n.info.name
+            } else {
+                &n.info.description
+            };
+            format!("{} · {}", nic_kind_zh(n.info.kind), name)
+        })
+        .unwrap_or_else(|| "未检测到网卡".into());
 
-    let (gpu_val, gpu_sub) = if let Some(g) = hw.gpus.iter().max_by(|a, b| a.util.total_cmp(&b.util))
-    {
-        let mut parts = Vec::new();
+    // GPU
+    let primary_gpu = hw.gpus.iter().max_by(|a, b| a.util.total_cmp(&b.util));
+    let (gpu_badge, gpu_val, gpu_line3, gpu_line4) = if let Some(g) = primary_gpu {
+        let used = format!("已用 {}", fmt_bytes(g.dedicated_used));
+        let mut parts = vec![format!("显存 {}", fmt_bytes(g.info.dedicated_total))];
         if let Some(t) = g.temperature {
             parts.push(fmt_temp(Some(t)));
         }
         if let Some(w) = g.board_power {
             parts.push(fmt_watts(Some(w)));
         }
-        if parts.is_empty() {
-            parts.push(format!("显存 {}", fmt_bytes(g.dedicated_used)));
-        }
-        (fmt_percent_int(g.util), parts.join(" · "))
+        (
+            Some(used),
+            fmt_percent_int(g.util),
+            parts.join(" · "),
+            g.info.name.clone(),
+        )
     } else {
-        ("—".into(), "未检测到 GPU".into())
+        (None, "—".into(), "—".into(), "未检测到 GPU".into())
     };
 
-    ui.row().w_fill().px(12).py(10).gap(8).children(|ui| {
-        if kpi_card(ui, pal, pal.cpu, "CPU", &cpu_pct, "", None, &cpu_sub) {
-            app.page = Page::Performance;
-            app.perf_device = PerfDevice::Cpu;
-        }
-        if kpi_card(
-            ui,
-            pal,
-            pal.mem,
-            "内存",
-            &mem_val,
-            &mem_unit,
-            Some(&mem_pct_str),
-            &mem_sub,
-        ) {
-            app.page = Page::Performance;
-            app.perf_device = PerfDevice::Memory;
-        }
-        if kpi_card(
-            ui,
-            pal,
-            pal.disk,
-            "磁盘",
-            &fmt_rate(disk_read.saturating_add(disk_write)),
-            "",
-            None,
-            &disk_sub,
-        ) {
-            app.page = Page::Performance;
-            app.perf_device = PerfDevice::Disk(0);
-        }
-        if kpi_card(
-            ui,
-            pal,
-            pal.net,
-            "网络",
-            &fmt_rate(net_rx.saturating_add(net_tx)),
-            "",
-            None,
-            &net_sub,
-        ) {
-            app.page = Page::Performance;
-            app.perf_device = PerfDevice::Nic(0);
-        }
-        if kpi_card(ui, pal, pal.gpu, "GPU", &gpu_val, "", None, &gpu_sub) {
-            app.page = Page::Performance;
-            app.perf_device = PerfDevice::Gpu(0);
-        }
+    let show_line4 = !app.cfg.kpi_compact;
+
+    ui.row()
+        .w_fill()
+        .rounded(12)
+        .bg(pal.card_bg)
+        .border(1.0, pal.border_soft)
+        .children(|ui| {
+            if kpi_card(
+                ui,
+                pal,
+                pal.cpu,
+                "CPU",
+                None,
+                &cpu_pct,
+                &cpu_unit,
+                &cpu_line3,
+                show_line4.then_some(cpu_line4.as_str()),
+            ) {
+                app.page = Page::Performance;
+                app.perf_device = PerfDevice::Cpu;
+            }
+            kpi_divider(ui, pal);
+            if kpi_card(
+                ui,
+                pal,
+                pal.mem,
+                "内存",
+                Some(&mem_pct_str),
+                &mem_val,
+                &mem_unit,
+                &mem_line3,
+                show_line4.then_some(mem_line4.as_str()),
+            ) {
+                app.page = Page::Performance;
+                app.perf_device = PerfDevice::Memory;
+            }
+            kpi_divider(ui, pal);
+            if kpi_card(
+                ui,
+                pal,
+                pal.disk,
+                "磁盘",
+                disk_badge.as_deref(),
+                &fmt_rate(disk_write),
+                &format!("读: {}", fmt_rate(disk_read)),
+                &disk_line3,
+                show_line4.then_some(disk_line4.as_str()),
+            ) {
+                app.page = Page::Performance;
+                app.perf_device = PerfDevice::Disk(0);
+            }
+            kpi_divider(ui, pal);
+            if kpi_card(
+                ui,
+                pal,
+                pal.net,
+                "网络",
+                net_badge.as_deref(),
+                &fmt_rate(net_rx.saturating_add(net_tx)),
+                "",
+                &net_line3,
+                show_line4.then_some(net_line4.as_str()),
+            ) {
+                app.page = Page::Performance;
+                app.perf_device = PerfDevice::Nic(0);
+            }
+            kpi_divider(ui, pal);
+            if kpi_card(
+                ui,
+                pal,
+                pal.gpu,
+                "GPU",
+                gpu_badge.as_deref(),
+                &gpu_val,
+                "",
+                &gpu_line3,
+                show_line4.then_some(gpu_line4.as_str()),
+            ) {
+                app.page = Page::Performance;
+                app.perf_device = PerfDevice::Gpu(0);
+            }
+        });
+}
+
+fn kpi_divider(ui: &mut Ui<'_>, pal: Palette) {
+    ui.column().w(1).h_fill().py(10).children(|ui| {
+        ui.column().w(1).h_fill().bg(pal.divider);
     });
 }
 
@@ -177,56 +293,67 @@ fn kpi_card(
     pal: Palette,
     dot_color: cpui::Color,
     title: &str,
+    badge_right: Option<&str>,
     big_val: &str,
     unit: &str,
-    badge_bold: Option<&str>,
-    sub: &str,
+    line3: &str,
+    line4: Option<&str>,
 ) -> bool {
     let (_, resp) = ui
         .column()
         .w_fill()
         .min_w(0)
-        .px(12)
-        .py(9)
+        .px(14)
+        .py(11)
         .gap(4)
-        .rounded(9)
-        .bg(pal.card_bg)
-        .border(1.0, pal.border_soft)
+        .rounded(10)
         .hover(|s| s.bg(pal.subtle_bg))
         .children_with_response(|ui| {
+            // Line 1: dot + label + optional right badge (mem % / disk total / net link speed / gpu used)
             ui.row().w_fill().gap(6).items_center().children(|ui| {
                 ui.row().w(7).h(7).rounded(4).bg(dot_color);
-                ui.text(title).text_size(12).font_bold().text_color(pal.text_secondary);
-                if let Some(badge) = badge_bold {
+                ui.text(title)
+                    .text_size(12)
+                    .font_bold()
+                    .text_color(pal.text_secondary);
+                if let Some(badge) = badge_right {
                     ui.spacer();
                     ui.text(badge)
-                        .text_size(12)
+                        .text_size(11)
                         .font_bold()
-                        .text_color(if pal.is_dark {
-                            pal.text_primary
-                        } else {
-                            cpui::Color::hex(0x000000)
-                        })
+                        .text_color(pal.text_primary)
                         .tabular_nums(true);
                 }
             });
-            ui.row().gap(4).items_end().children(|ui| {
+            // Line 2: big primary metric + inline secondary short stats
+            ui.row().w_fill().gap(6).items_end().children(|ui| {
                 ui.text(big_val)
-                    .text_size(21)
+                    .text_size(22)
                     .font_bold()
                     .text_color(pal.text_primary)
                     .tabular_nums(true);
                 if !unit.is_empty() {
                     ui.text(unit)
-                        .text_size(12)
+                        .text_size(11)
                         .text_color(pal.text_tertiary)
-                        .tabular_nums(true);
+                        .tabular_nums(true)
+                        .truncate();
                 }
             });
-            ui.text(sub)
-                .text_size(12)
-                .text_color(pal.text_tertiary)
-                .tabular_nums(true);
+            // Line 3: secondary compact metrics (no hover tooltip)
+            ui.text(line3)
+                .text_size(11)
+                .text_color(pal.text_secondary)
+                .tabular_nums(true)
+                .truncate();
+            // Line 4 (optional, hidden in KPI compact mode): hardware model/spec name (ellipsis + tooltip)
+            if let Some(l4) = line4 {
+                ui.text(l4)
+                    .text_size(11)
+                    .text_color(pal.text_tertiary)
+                    .truncate()
+                    .tooltip(l4);
+            }
         });
     resp.clicked()
 }
@@ -240,20 +367,26 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         .map(|s| s.processes.len())
         .unwrap_or(0);
 
-    ui.column().w_fill().h_fill().min_h(0).children(|ui| {
-        ui.row()
-            .w_fill()
-            .h(34)
-            .px(12)
-            .gap(8)
-            .items_center()
-            .bg(pal.card_bg)
-            .children(|ui| {
-                ui.text(format!("{proc_count} 个进程"))
-                    .text_size(12)
-                    .font_bold()
-                    .text_color(pal.text_primary)
-                    .tabular_nums(true);
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .min_h(0)
+        .rounded(12)
+        .bg(pal.card_bg)
+        .border(1.0, pal.border_soft)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(40)
+                .px(14)
+                .gap(8)
+                .items_center()
+                .children(|ui| {
+                    ui.text(format!("全部进程 ({proc_count})"))
+                        .text_size(13)
+                        .font_bold()
+                        .text_color(pal.text_primary)
+                        .tabular_nums(true);
 
                 ui.spacer();
 
@@ -299,6 +432,9 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         .clicked()
                     {
                         app.set_efficiency(&sel_proc, !sel_proc.efficiency);
+                    }
+                    if ui.button("结束进程树").ghost().small().clicked() {
+                        app.request_kill(&sel_proc, true);
                     }
                     if ui.button("结束任务").danger().small().clicked() {
                         app.request_kill(&sel_proc, false);
@@ -384,7 +520,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 } => {
                     row_ui.cell(|ui| {
                         ui.row().gap(6).items_center().children(|ui| {
-                            ui.text(kind.label()).text_size(12).font_bold().text_color(pal.accent);
+                            ui.text(kind.label()).text_size(12).font_bold().text_color(pal.accent_text);
                             ui.text(format!("({count})"))
                                 .text_size(12)
                                 .text_color(pal.text_tertiary)
@@ -437,37 +573,44 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     let icon_opt = icon_map[i].clone();
                     let disk_sum = disk_read.saturating_add(*disk_write);
                     row_ui.cell(|ui| {
-                        let (_, r) = ui
-                            .row()
-                            .w_fill()
-                            .gap(6)
-                            .items_center()
-                            .children_with_response(|ui| {
-                                ui.text(if *expanded { "▾" } else { "▸" })
-                                    .text_size(12)
-                                    .text_color(pal.text_tertiary);
-                                if let Some(bmp) = icon_opt {
-                                    ui.image(&bmp).w(16).h(16);
-                                } else {
-                                    ui.icon(IconName::Layers)
-                                        .size(14)
+                        ui.row().gap(6).items_center().children(|ui| {
+                            // Only the expand/collapse chevron captures clicks so the rest of the row
+                            // receives native table hover & click-to-select (opens process detail panel).
+                            let (_, chev_r) = ui
+                                .row()
+                                .w(18)
+                                .h(22)
+                                .rounded(4)
+                                .items_center()
+                                .justify_center()
+                                .hover(|s| s.bg(pal.subtle_bg))
+                                .children_with_response(|ui| {
+                                    ui.text(if *expanded { "▾" } else { "▸" })
+                                        .text_size(12)
                                         .text_color(pal.text_tertiary);
-                                }
-                                ui.text(display_name).text_size(12).text_color(pal.text_primary);
-                                ui.text(format!("({count})"))
-                                    .text_size(12)
-                                    .text_color(pal.text_tertiary)
-                                    .tabular_nums(true);
-                                if *any_efficiency {
-                                    ui.text("🍃").text_size(12);
-                                }
-                                if *any_suspended {
-                                    ui.text("已暂停").text_size(12).text_color(pal.warn);
-                                }
-                            });
-                        if r.clicked() {
-                            clicked_group = Some(key_clone);
-                        }
+                                });
+                            if chev_r.clicked() {
+                                clicked_group = Some(key_clone);
+                            }
+                            if let Some(bmp) = icon_opt {
+                                ui.image(&bmp).w(16).h(16);
+                            } else {
+                                ui.icon(IconName::Layers)
+                                    .size(14)
+                                    .text_color(pal.text_tertiary);
+                            }
+                            ui.text(display_name).text_size(12).text_color(pal.text_primary);
+                            ui.text(format!("({count})"))
+                                .text_size(12)
+                                .text_color(pal.text_tertiary)
+                                .tabular_nums(true);
+                            if *any_efficiency {
+                                ui.text("🍃").text_size(12);
+                            }
+                            if *any_suspended {
+                                ui.text("已暂停").text_size(12).text_color(pal.warn_text);
+                            }
+                        });
                     });
                     heat_cell(row_ui, &fmt_percent(*cpu), *cpu / 50.0, pal);
                     heat_cell(
@@ -522,7 +665,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                                     ui.text("🍃").text_size(12);
                                 }
                                 if p.suspended {
-                                    ui.text("已暂停").text_size(12).text_color(pal.warn);
+                                    ui.text("已暂停").text_size(12).text_color(pal.warn_text);
                                 }
                             });
                     });

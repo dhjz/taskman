@@ -1,29 +1,24 @@
 use cpui::{IconName, Tone, Ui};
 
 use crate::app::TaskManApp;
-use crate::format::{
-    disk_bus_zh, fmt_bytes, fmt_link_speed, fmt_mhz, fmt_percent, fmt_rate, fmt_signature,
-    fmt_temp, fmt_watts, nic_kind_zh,
-};
+use crate::format::{fmt_bytes, fmt_percent, fmt_rate, fmt_signature};
 use crate::theme::Palette;
 
 pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
-    ui.row().w_fill().h_fill().children(|ui| {
-        ui.column().w(1).h_fill().bg(pal.divider);
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(12)
-            .gap(10)
-            .bg(pal.sidebar_bg)
-            .children(|ui| {
-                if let Some(p) = app.selected_process() {
-                    render_process_detail(app, ui, pal, &p);
-                } else {
-                    render_host_specs(app, ui, pal);
-                }
-            });
-    });
+    let Some(p) = app.selected_process() else {
+        return;
+    };
+    ui.scroll()
+        .w_fill()
+        .h_fill()
+        .p(14)
+        .gap(12)
+        .rounded(12)
+        .bg(pal.card_bg)
+        .border(1.0, pal.border_soft)
+        .children(|ui| {
+            render_process_detail(app, ui, pal, &p);
+        });
 }
 
 fn render_process_detail(
@@ -65,7 +60,7 @@ fn render_process_detail(
                 .icon_only()
                 .ghost()
                 .small()
-                .tooltip("关闭进程详情，返回本机配置")
+                .tooltip("关闭进程详情")
                 .clicked()
             {
                 app.selected_pid = None;
@@ -73,6 +68,66 @@ fn render_process_detail(
                 app.selected_group_key = None;
             }
         });
+
+    // Executable path pinned at top (no scrolling needed), with copy & file actions.
+    if let Some(path) = p.path.as_deref() {
+        let file_name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&p.name);
+        ui.column()
+            .w_fill()
+            .p(8)
+            .gap(6)
+            .rounded(8)
+            .bg(pal.subtle_bg)
+            .children(|ui| {
+                ui.text(path)
+                    .text_size(11)
+                    .text_color(pal.text_secondary)
+                    .tooltip(path);
+                ui.flow().w_fill().gap(4).children(|ui| {
+                    if ui
+                        .button("复制路径")
+                        .icon(IconName::Copy)
+                        .small()
+                        .ghost()
+                        .clicked()
+                    {
+                        ui.copy_text(path);
+                        app.toast("已复制可执行文件路径", Tone::Success);
+                    }
+                    if ui
+                        .button("复制文件名")
+                        .icon(IconName::Copy)
+                        .small()
+                        .ghost()
+                        .clicked()
+                    {
+                        ui.copy_text(file_name);
+                        app.toast(format!("已复制文件名：{file_name}"), Tone::Success);
+                    }
+                    if ui
+                        .button("打开位置")
+                        .icon(IconName::FolderOpen)
+                        .small()
+                        .ghost()
+                        .clicked()
+                    {
+                        #[cfg(windows)]
+                        if let Err(e) = crate::win::open_file_location(path) {
+                            app.toast(e, Tone::Warning);
+                        }
+                    }
+                    if ui.button("属性").small().ghost().clicked() {
+                        #[cfg(windows)]
+                        if let Err(e) = crate::win::show_file_properties(path) {
+                            app.toast(e, Tone::Warning);
+                        }
+                    }
+                });
+            });
+    }
 
     // If a grouped app row is selected, show live child processes with real-time CPU & Memory.
     let group_members = app.selected_group_members();
@@ -246,187 +301,19 @@ fn render_process_detail(
         if let Some(v) = p.version.as_deref().filter(|s| !s.is_empty()) {
             kv(ui, pal, "版本", v);
         }
-        if let Some(path) = p.path.as_deref() {
-            ui.column().gap(2).pt(4).children(|ui| {
-                ui.text("可执行文件路径")
-                    .text_size(12)
-                    .text_color(pal.text_tertiary);
-                ui.text(path).text_size(12).text_color(pal.text_secondary);
-            });
-            ui.row().gap(6).pt(4).children(|ui| {
-                if ui
-                    .button("打开位置")
-                    .icon(IconName::FolderOpen)
-                    .small()
-                    .ghost()
-                    .clicked()
-                {
-                    #[cfg(windows)]
-                    if let Err(e) = crate::win::open_file_location(path) {
-                        app.toast(e, Tone::Warning);
-                    }
-                }
-                if ui.button("属性").small().ghost().clicked() {
-                    #[cfg(windows)]
-                    if let Err(e) = crate::win::show_file_properties(path) {
-                        app.toast(e, Tone::Warning);
-                    }
-                }
-            });
-        }
     });
-}
-
-fn render_host_specs(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
-    ui.row().gap(6).items_center().children(|ui| {
-        ui.icon(IconName::Monitor).size(16).text_color(pal.accent);
-        ui.text("本机配置")
-            .text_size(14)
-            .font_bold()
-            .text_color(pal.text_primary);
-    });
-
-    let Some(snap) = &app.snapshot else {
-        ui.text("正在读取硬件信息...")
-            .text_size(12)
-            .text_color(pal.text_tertiary);
-        return;
-    };
-    let hw = &snap.hardware;
-
-    info_card(ui, pal, "处理器", |ui| {
-        ui.text(if hw.cpu.name.is_empty() {
-            "未知处理器"
-        } else {
-            &hw.cpu.name
-        })
-        .text_size(12)
-        .font_bold()
-        .text_color(pal.text_primary);
-        let core_desc = format!(
-            "{} 核 · {} 线程 · 基准 {}",
-            hw.cpu.cores,
-            hw.cpu.logical,
-            fmt_mhz(Some(hw.cpu.base_mhz))
-        );
-        ui.text(core_desc).text_size(12).text_color(pal.text_secondary);
-        if let Some(t) = hw.cpu_sensors.as_ref().and_then(|s| s.history_celsius()) {
-            kv(ui, pal, "当前温度", &fmt_temp(Some(t)));
-        }
-        if let Some(w) = hw.power.package {
-            kv(ui, pal, "封装功耗", &fmt_watts(Some(w)));
-        }
-    });
-
-    info_card(ui, pal, "内存", |ui| {
-        let kind = hw.memory.kind.as_deref().unwrap_or("RAM");
-        ui.text(format!("{} {kind}", fmt_bytes(hw.memory.installed)))
-            .text_size(12)
-            .font_bold()
-            .text_color(pal.text_primary);
-        let mut parts = Vec::new();
-        if let Some(sp) = hw.memory.speed {
-            parts.push(format!("{sp} MT/s"));
-        }
-        if hw.memory.slots_total > 0 {
-            parts.push(format!(
-                "插槽 {} / {}",
-                hw.memory.slots_used, hw.memory.slots_total
-            ));
-        }
-        if !parts.is_empty() {
-            ui.text(parts.join(" · "))
-                .text_size(12)
-                .text_color(pal.text_secondary);
-        }
-    });
-
-    if !hw.disks.is_empty() {
-        info_card(ui, pal, "存储", |ui| {
-            for d in &hw.disks {
-                ui.column().gap(1).pb(4).children(|ui| {
-                    ui.text(if d.info.model.is_empty() {
-                        format!("磁盘 {}", d.info.index)
-                    } else {
-                        d.info.model.clone()
-                    })
-                    .text_size(12)
-                    .font_bold()
-                    .text_color(pal.text_primary);
-                    let mut meta = vec![fmt_bytes(d.info.size), disk_bus_zh(d.info.bus, d.info.ssd)];
-                    if !d.info.volumes.is_empty() {
-                        meta.push(d.info.volumes.join(" "));
-                    }
-                    if let Some(t) = d.temperature {
-                        meta.push(fmt_temp(Some(t)));
-                    }
-                    ui.text(meta.join(" · "))
-                        .text_size(12)
-                        .text_color(pal.text_secondary);
-                });
-            }
-        });
-    }
-
-    if !hw.gpus.is_empty() {
-        info_card(ui, pal, "显卡", |ui| {
-            for g in &hw.gpus {
-                ui.column().gap(1).pb(4).children(|ui| {
-                    ui.text(&g.info.name)
-                        .text_size(12)
-                        .font_bold()
-                        .text_color(pal.text_primary);
-                    let mut meta = vec![format!("显存 {}", fmt_bytes(g.info.dedicated_total))];
-                    if let Some(t) = g.temperature {
-                        meta.push(fmt_temp(Some(t)));
-                    }
-                    if let Some(w) = g.board_power {
-                        meta.push(fmt_watts(Some(w)));
-                    }
-                    ui.text(meta.join(" · "))
-                        .text_size(12)
-                        .text_color(pal.text_secondary);
-                });
-            }
-        });
-    }
-
-    if !hw.nics.is_empty() {
-        info_card(ui, pal, "网络适配器", |ui| {
-            for n in &hw.nics {
-                ui.column().gap(1).pb(4).children(|ui| {
-                    ui.text(if n.info.description.is_empty() {
-                        &n.info.name
-                    } else {
-                        &n.info.description
-                    })
-                    .text_size(12)
-                    .font_bold()
-                    .text_color(pal.text_primary);
-                    ui.text(format!(
-                        "{} · {}",
-                        nic_kind_zh(n.info.kind),
-                        fmt_link_speed(n.info.link_speed)
-                    ))
-                    .text_size(12)
-                    .text_color(pal.text_secondary);
-                });
-            }
-        });
-    }
 }
 
 fn info_card(ui: &mut Ui<'_>, pal: Palette, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column()
         .w_fill()
-        .p(10)
-        .gap(6)
-        .rounded(8)
-        .bg(pal.card_bg)
-        .border(1.0, pal.border_soft)
+        .pt(8)
+        .gap(5)
         .children(|ui| {
+            ui.row().w_fill().h(1).bg(pal.divider);
             ui.text(title)
-                .text_size(12)
+                .mt(4)
+                .text_size(11)
                 .font_bold()
                 .text_color(pal.text_tertiary);
             body(ui);

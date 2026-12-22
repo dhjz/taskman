@@ -12,15 +12,26 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
 
     let items = app.filtered_connections();
 
-    ui.column().w_fill().h_fill().children(|ui| {
-        ui.row()
-            .w_fill()
-            .h(40)
-            .px(12)
-            .gap(8)
-            .items_center()
-            .bg(pal.card_bg)
-            .children(|ui| {
+    ui.column()
+        .w_fill()
+        .h_fill()
+        .px(16)
+        .pb(14)
+        .children(|ui| {
+            ui.column()
+                .w_fill()
+                .h_fill()
+                .rounded(12)
+                .bg(pal.card_bg)
+                .border(1.0, pal.border_soft)
+                .children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .h(42)
+                        .px(14)
+                        .gap(8)
+                        .items_center()
+                        .children(|ui| {
                 ui.text(format!("网络与端口连接 ({})", items.len()))
                     .text_size(13)
                     .font_bold()
@@ -55,7 +66,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         })
                         .children_with_response(|ui| {
                             ui.text(label).text_size(12).text_color(if active {
-                                pal.accent
+                                pal.accent_text
                             } else {
                                 pal.text_secondary
                             });
@@ -221,5 +232,6 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 }
             });
         }
+        });
     });
 }
