@@ -7,6 +7,27 @@ fn main() {
         return;
     }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // vendored argus-view-logic emits an empty msvcrt.lib on its native link-search
+        // path, which propagates to TaskMan, but Cargo does not propagate its link-arg
+        // CRT overrides from library crates to dependent binaries. Mirror them here so
+        // TaskMan links the static VC++ runtime + dynamic UCRT cleanly on MSVC.
+        for lib in [
+            "libvcruntimed.lib",
+            "vcruntime.lib",
+            "vcruntimed.lib",
+            "libcmtd.lib",
+            "msvcrt.lib",
+            "msvcrtd.lib",
+            "libucrt.lib",
+            "libucrtd.lib",
+        ] {
+            println!("cargo:rustc-link-arg=/NODEFAULTLIB:{lib}");
+        }
+        for lib in ["libcmt.lib", "libvcruntime.lib", "ucrt.lib"] {
+            println!("cargo:rustc-link-arg=/DEFAULTLIB:{lib}");
+        }
+    }
     if target.contains("windows") && target.contains("gnu") {
         let def = out.join("wtsapi32.def");
         let lib = out.join("libwtsapi32.a");

@@ -95,6 +95,7 @@ pub struct TaskManApp {
     tray_handle: Option<TrayHandle>,
     #[cfg(windows)]
     tray_rx: Option<mpsc::Receiver<TrayEvent>>,
+    ui_waker: Option<cpui::Waker>,
     hide_requested: bool,
     allow_quit: bool,
 }
@@ -206,6 +207,7 @@ impl TaskManApp {
             tray_handle: None,
             #[cfg(windows)]
             tray_rx: None,
+            ui_waker: None,
             hide_requested: start_hidden,
             allow_quit: false,
         }
@@ -1033,6 +1035,11 @@ impl App for TaskManApp {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        // Cache UI waker so close_requested() can trigger hide immediately.
+        if self.ui_waker.is_none() {
+            self.ui_waker = Some(app.waker());
+        }
+
         // Spawn background sampler once.
         if self.sampler.is_none() {
             let handle = SamplerHandle::spawn(self.cfg.refresh_ms, app.waker());
@@ -1190,6 +1197,9 @@ impl App for TaskManApp {
             true
         } else {
             self.hide_requested = true;
+            if let Some(w) = &self.ui_waker {
+                w.wake();
+            }
             false
         }
     }

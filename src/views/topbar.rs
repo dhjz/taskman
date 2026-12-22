@@ -220,7 +220,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         ui.text("×").text_size(14).text_color(pal.text_secondary);
                     });
                 if cls_resp.clicked() {
-                    ui.close_window();
+                    ui.request_close();
                 }
             });
         });

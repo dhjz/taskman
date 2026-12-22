@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, IMAGE_ICON, LoadImageW, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_HOTKEY, WM_LBUTTONUP,
     WM_QUIT, WM_RBUTTONUP, WM_USER, WNDCLASSW,
 };
 
@@ -229,7 +229,7 @@ unsafe extern "system" fn tray_wndproc(
     match msg {
         WM_TRAY => {
             match lparam as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => emit(TrayEvent::Toggle),
+                WM_LBUTTONUP => emit(TrayEvent::Toggle),
                 WM_RBUTTONUP => unsafe { show_tray_menu(hwnd) },
                 _ => {}
             }
