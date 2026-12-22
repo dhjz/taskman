@@ -98,10 +98,13 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         0.0
     };
     let mem_pct_str = fmt_percent_int(mem_pct);
-    let mem_val = format!("{:.1}", sys.mem_used as f64 / (1024.0 * 1024.0 * 1024.0));
-    let mem_unit = format!(
-        "/ {:.1} GB",
+    let mem_total_str = format!(
+        "{:.1} GB",
         sys.mem_total as f64 / (1024.0 * 1024.0 * 1024.0)
+    );
+    let mem_used_unit = format!(
+        "/ {:.1} GB",
+        sys.mem_used as f64 / (1024.0 * 1024.0 * 1024.0)
     );
     let mem_line3 = format!(
         "可用 {} · 提交 {}",
@@ -224,9 +227,9 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 pal,
                 pal.mem,
                 "内存",
-                Some(&mem_pct_str),
-                &mem_val,
-                &mem_unit,
+                Some(&mem_total_str),
+                &mem_pct_str,
+                &mem_used_unit,
                 &mem_line3,
                 show_line4.then_some(mem_line4.as_str()),
             ) {
@@ -319,7 +322,7 @@ fn kpi_card(
                 if let Some(badge) = badge_right {
                     ui.spacer();
                     ui.text(badge)
-                        .text_size(11)
+                        .text_size(12)
                         .font_bold()
                         .text_color(pal.text_primary)
                         .tabular_nums(true);
@@ -334,7 +337,7 @@ fn kpi_card(
                     .tabular_nums(true);
                 if !unit.is_empty() {
                     ui.text(unit)
-                        .text_size(11)
+                        .text_size(12)
                         .text_color(pal.text_tertiary)
                         .tabular_nums(true)
                         .truncate();
@@ -342,14 +345,14 @@ fn kpi_card(
             });
             // Line 3: secondary compact metrics (no hover tooltip)
             ui.text(line3)
-                .text_size(11)
+                .text_size(12)
                 .text_color(pal.text_secondary)
                 .tabular_nums(true)
                 .truncate();
             // Line 4 (optional, hidden in KPI compact mode): hardware model/spec name (ellipsis + tooltip)
             if let Some(l4) = line4 {
                 ui.text(l4)
-                    .text_size(11)
+                    .text_size(12)
                     .text_color(pal.text_tertiary)
                     .truncate()
                     .tooltip(l4);
@@ -504,7 +507,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         let table_resp = ui
             .table(&columns, rows.len())
             .h_fill()
-            .row_height(34.0)
+            .row_height(36.0)
             .selected(&mut app.selected_proc_row)
             .sort(&mut app.proc_sort)
             .column_widths(&mut app.proc_col_widths)
@@ -520,39 +523,39 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 } => {
                     row_ui.cell(|ui| {
                         ui.row().gap(6).items_center().children(|ui| {
-                            ui.text(kind.label()).text_size(12).font_bold().text_color(pal.accent_text);
+                            ui.text(kind.label()).text_size(13).font_bold().text_color(pal.accent_text);
                             ui.text(format!("({count})"))
-                                .text_size(12)
+                                .text_size(13)
                                 .text_color(pal.text_tertiary)
                                 .tabular_nums(true);
                         });
                     });
                     row_ui
                         .text(fmt_percent(*cpu))
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
                     row_ui
                         .text(fmt_bytes(*mem))
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
                     row_ui
                         .text(fmt_rate(*disk))
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
                     row_ui
                         .text(fmt_rate(*net))
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
                     row_ui
                         .text(fmt_percent(*gpu))
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
-                    row_ui.text("").text_size(12);
+                    row_ui.text("").text_size(13);
                 }
                 ProcessDisplayRow::GroupParent {
                     group_key,
@@ -586,7 +589,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                                 .hover(|s| s.bg(pal.subtle_bg))
                                 .children_with_response(|ui| {
                                     ui.text(if *expanded { "▾" } else { "▸" })
-                                        .text_size(12)
+                                        .text_size(13)
                                         .text_color(pal.text_tertiary);
                                 });
                             if chev_r.clicked() {
@@ -599,16 +602,16 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                                     .size(14)
                                     .text_color(pal.text_tertiary);
                             }
-                            ui.text(display_name).text_size(12).text_color(pal.text_primary);
+                            ui.text(display_name).text_size(13).text_color(pal.text_primary);
                             ui.text(format!("({count})"))
-                                .text_size(12)
+                                .text_size(13)
                                 .text_color(pal.text_tertiary)
                                 .tabular_nums(true);
                             if *any_efficiency {
-                                ui.text("🍃").text_size(12);
+                                ui.text("🍃").text_size(13);
                             }
                             if *any_suspended {
-                                ui.text("已暂停").text_size(12).text_color(pal.warn_text);
+                                ui.text("已暂停").text_size(13).text_color(pal.warn_text);
                             }
                         });
                     });
@@ -632,7 +635,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         pal,
                     );
                     heat_cell(row_ui, &fmt_percent(*gpu), *gpu / 50.0, pal);
-                    row_ui.text("").text_size(12);
+                    row_ui.text("").text_size(13);
                 }
                 ProcessDisplayRow::Process { row: p, indent } => {
                     let icon_opt = icon_map[i].clone();
@@ -660,12 +663,12 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                                         .size(13)
                                         .text_color(pal.text_tertiary);
                                 }
-                                ui.text(display).text_size(12).text_color(pal.text_primary);
+                                ui.text(display).text_size(13).text_color(pal.text_primary);
                                 if p.efficiency {
-                                    ui.text("🍃").text_size(12);
+                                    ui.text("🍃").text_size(13);
                                 }
                                 if p.suspended {
-                                    ui.text("已暂停").text_size(12).text_color(pal.warn_text);
+                                    ui.text("已暂停").text_size(13).text_color(pal.warn_text);
                                 }
                             });
                     });
@@ -691,7 +694,7 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     heat_cell(row_ui, &fmt_percent(p.gpu), p.gpu / 50.0, pal);
                     row_ui
                         .text(p.pid.to_string())
-                        .text_size(12)
+                        .text_size(13)
                         .text_color(pal.text_secondary)
                         .tabular_nums(true);
                 }
@@ -807,7 +810,7 @@ fn heat_cell(row_ui: &mut cpui::TableRow<'_, '_>, text: &str, ratio: f32, pal: P
         }
         r.children(|ui| {
             ui.text(text)
-                .text_size(12)
+                .text_size(13)
                 .text_color(pal.text_primary)
                 .tabular_nums(true);
         });

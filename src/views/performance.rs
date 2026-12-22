@@ -560,13 +560,13 @@ fn spec_grid(ui: &mut Ui<'_>, pal: Palette, items: &[(&str, String)], cols: usiz
                             .hover(|s| s.bg(pal.subtle_bg))
                             .children_with_response(|ui| {
                                 ui.row().w_fill().gap(4).items_center().children(|ui| {
-                                    ui.text(*k).text_size(11).text_color(pal.text_tertiary);
+                                    ui.text(*k).text_size(12).text_color(pal.text_tertiary);
                                     ui.icon(cpui::IconName::Copy)
                                         .size(10)
                                         .text_color(pal.text_tertiary);
                                 });
                                 ui.text(v)
-                                    .text_size(13)
+                                    .text_size(14)
                                     .font_bold()
                                     .text_color(pal.text_primary)
                                     .tabular_nums(true)
@@ -584,9 +584,9 @@ fn spec_grid(ui: &mut Ui<'_>, pal: Palette, items: &[(&str, String)], cols: usiz
                             .py(2)
                             .gap(2)
                             .children(|ui| {
-                                ui.text(*k).text_size(11).text_color(pal.text_tertiary);
+                                ui.text(*k).text_size(12).text_color(pal.text_tertiary);
                                 ui.text(v)
-                                    .text_size(13)
+                                    .text_size(14)
                                     .font_bold()
                                     .text_color(pal.text_primary)
                                     .tabular_nums(true)

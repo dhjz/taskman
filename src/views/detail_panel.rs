@@ -83,7 +83,7 @@ fn render_process_detail(
             .bg(pal.subtle_bg)
             .children(|ui| {
                 ui.text(path)
-                    .text_size(11)
+                    .text_size(12)
                     .text_color(pal.text_secondary)
                     .tooltip(path);
                 ui.flow().w_fill().gap(4).children(|ui| {
@@ -204,25 +204,25 @@ fn render_process_detail(
                         ui.column().w_fill().gap(1).children(|ui| {
                             ui.row().gap(4).items_center().children(|ui| {
                                 ui.text(cname)
-                                    .text_size(12)
+                                    .text_size(13)
                                     .text_color(pal.text_primary)
                                     .truncate();
                                 if m.efficiency {
-                                    ui.text("🍃").text_size(12);
+                                    ui.text("🍃").text_size(13);
                                 }
                             });
                             ui.text(format!("PID {}", m.pid))
-                                .text_size(12)
+                                .text_size(13)
                                 .text_color(pal.text_tertiary)
                                 .tabular_nums(true);
                         });
                         ui.column().items_end().gap(1).children(|ui| {
                             ui.text(fmt_percent(m.cpu))
-                                .text_size(12)
+                                .text_size(13)
                                 .text_color(pal.text_primary)
                                 .tabular_nums(true);
                             ui.text(fmt_bytes(m.private_ws))
-                                .text_size(12)
+                                .text_size(13)
                                 .text_color(pal.text_secondary)
                                 .tabular_nums(true);
                         });
@@ -313,7 +313,7 @@ fn info_card(ui: &mut Ui<'_>, pal: Palette, title: &str, body: impl FnOnce(&mut 
             ui.row().w_fill().h(1).bg(pal.divider);
             ui.text(title)
                 .mt(4)
-                .text_size(11)
+                .text_size(12)
                 .font_bold()
                 .text_color(pal.text_tertiary);
             body(ui);
@@ -322,10 +322,10 @@ fn info_card(ui: &mut Ui<'_>, pal: Palette, title: &str, body: impl FnOnce(&mut 
 
 fn kv(ui: &mut Ui<'_>, pal: Palette, k: &str, v: &str) {
     ui.row().w_fill().items_center().children(|ui| {
-        ui.text(k).text_size(12).text_color(pal.text_secondary);
+        ui.text(k).text_size(13).text_color(pal.text_secondary);
         ui.spacer();
         ui.text(v)
-            .text_size(12)
+            .text_size(13)
             .text_color(pal.text_primary)
             .tabular_nums(true);
     });

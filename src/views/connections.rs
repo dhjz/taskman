@@ -139,7 +139,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         let table_resp = ui
             .table(&columns, items.len())
             .h_fill()
-            .row_height(32.0)
+            .row_height(36.0)
             .selected(&mut app.conn_selected)
             .sort(&mut app.conn_sort)
             .column_widths(&mut app.conn_col_widths)
@@ -150,24 +150,24 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 } else {
                     c.protocol.to_ascii_uppercase()
                 };
-                row_ui.text(proto).text_size(12).text_color(if c.protocol == "tcp" {
+                row_ui.text(proto).text_size(13).text_color(if c.protocol == "tcp" {
                     pal.accent
                 } else {
                     pal.net
                 });
                 row_ui
                     .text(&c.local_address)
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_primary)
                     .tabular_nums(true);
                 row_ui
                     .text(c.local_port.to_string())
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_primary)
                     .tabular_nums(true);
                 row_ui
                     .text(c.remote_address.as_deref().unwrap_or("—"))
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_secondary)
                     .tabular_nums(true);
                 row_ui
@@ -175,10 +175,10 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         c.remote_port
                             .map_or_else(|| "—".into(), |p| p.to_string()),
                     )
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_secondary)
                     .tabular_nums(true);
-                row_ui.text(tcp_state_zh(c.state)).text_size(12).text_color(
+                row_ui.text(tcp_state_zh(c.state)).text_size(13).text_color(
                     if c.state == Some("listen") {
                         pal.ok
                     } else {
@@ -187,7 +187,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 );
                 row_ui
                     .text(c.pid.to_string())
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_secondary)
                     .tabular_nums(true);
                 let pname = app
@@ -197,7 +197,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     .unwrap_or("—");
                 row_ui
                     .text(pname)
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_primary);
             });
 

@@ -112,7 +112,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         let table_resp = ui
             .table(&columns, items.len())
             .h_fill()
-            .row_height(34.0)
+            .row_height(36.0)
             .selected(&mut app.startup_selected)
             .sort(&mut app.startup_sort)
             .column_widths(&mut app.startup_col_widths)
@@ -129,9 +129,9 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                                 .size(14)
                                 .text_color(pal.text_tertiary);
                         }
-                        ui.text(&it.name).text_size(12).text_color(pal.text_primary);
+                        ui.text(&it.name).text_size(13).text_color(pal.text_primary);
                         if !it.exists {
-                            ui.text("文件缺失").text_size(12).text_color(pal.danger_text);
+                            ui.text("文件缺失").text_size(13).text_color(pal.danger_text);
                         }
                     });
                 });
@@ -144,27 +144,27 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     } else {
                         ("已禁用", pal.text_secondary)
                     };
-                    ui.text(label).text_size(12).text_color(color);
+                    ui.text(label).text_size(13).text_color(color);
                 });
 
                 let loc_label = startup_location_zh(it.location);
                 row_ui.cell(|ui| {
                     ui.row().gap(4).items_center().children(|ui| {
-                        ui.text(loc_label).text_size(12).text_color(pal.text_secondary);
+                        ui.text(loc_label).text_size(13).text_color(pal.text_secondary);
                         if it.machine && !app.elevated {
-                            ui.text("🛡").text_size(12);
+                            ui.text("🛡").text_size(13);
                         }
                     });
                 });
 
                 row_ui
                     .text(it.publisher.as_deref().unwrap_or("—"))
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_secondary);
 
                 row_ui
                     .text(&it.command)
-                    .text_size(12)
+                    .text_size(13)
                     .text_color(pal.text_tertiary);
             });
 
