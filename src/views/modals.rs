@@ -1,12 +1,13 @@
 use cpui::{IconName, Tone, Ui};
 
-use crate::app::TaskManApp;
+use crate::app::{TaskManApp, UpdateStage};
 use crate::theme::Palette;
 
 pub fn render_all(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
     render_run_task(app, ui, pal);
     render_file_lock(app, ui, pal);
     render_confirm_kill(app, ui, pal);
+    render_update(app, ui, pal);
 }
 
 fn render_run_task(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
@@ -239,5 +240,165 @@ fn render_confirm_kill(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
     if close_now {
         app.pending_kill = None;
         ui.close_dialog("confirm_kill");
+    }
+}
+
+fn render_update(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    let Some(stage) = app.update_stage.clone() else {
+        return;
+    };
+
+    let mut close_now = false;
+    let mut retry_check = false;
+    let mut start_info: Option<crate::updater::UpdateInfo> = None;
+
+    ui.dialog("update")
+        .title("软件更新")
+        .children(|ui| {
+            ui.column().w_fill().gap(10).children(|ui| {
+                ui.text(format!(
+                    "当前版本：v{}",
+                    crate::updater::current_version()
+                ))
+                .text_size(12)
+                .text_color(pal.text_tertiary);
+
+                match &stage {
+                    UpdateStage::Checking => {
+                        ui.text("正在检查新版本，请稍候...")
+                            .text_size(13)
+                            .text_color(pal.text_primary);
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.spacer();
+                            if ui.button("取消").ghost().clicked() {
+                                close_now = true;
+                            }
+                        });
+                    }
+                    UpdateStage::UpToDate { current } => {
+                        ui.text(format!("当前已是最新版本（v{current}）。"))
+                            .text_size(13)
+                            .text_color(pal.text_primary);
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.spacer();
+                            if ui.button("重新检查").ghost().clicked() {
+                                retry_check = true;
+                            }
+                            if ui.button("关闭").primary().clicked() {
+                                close_now = true;
+                            }
+                        });
+                    }
+                    UpdateStage::Available(info) => {
+                        ui.text(format!(
+                            "发现新版本：v{} → v{}",
+                            info.current, info.latest
+                        ))
+                        .text_size(13)
+                        .font_bold()
+                        .text_color(pal.accent_text);
+                        let size_str = if info.size > 0 {
+                            crate::format::fmt_bytes(info.size)
+                        } else {
+                            "未知大小".into()
+                        };
+                        ui.text(format!("安装包：{}（{}）", info.package_name, size_str))
+                            .text_size(12)
+                            .text_color(pal.text_secondary);
+                        if !info.notes.trim().is_empty() {
+                            ui.text(info.notes.trim())
+                                .text_size(12)
+                                .text_color(pal.text_primary);
+                        }
+                        ui.text("点击「立即更新」后将下载并覆盖程序文件（保留本地 config.toml 与 data/config.json），完成后自动重启。")
+                            .text_size(12)
+                            .text_color(pal.text_tertiary);
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.spacer();
+                            if ui.button("稍后再说").ghost().clicked() {
+                                close_now = true;
+                            }
+                            if ui.button("立即更新").primary().clicked() {
+                                start_info = Some(info.clone());
+                            }
+                        });
+                    }
+                    UpdateStage::Downloading { downloaded, total } => {
+                        let ratio = if *total > 0 {
+                            (*downloaded as f32 / *total as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let pct = (ratio * 100.0).round() as u32;
+                        let total_str = if *total > 0 {
+                            crate::format::fmt_bytes(*total)
+                        } else {
+                            "未知".into()
+                        };
+                        ui.text(format!(
+                            "正在下载更新包：{pct}%（{} / {}）",
+                            crate::format::fmt_bytes(*downloaded),
+                            total_str
+                        ))
+                        .text_size(13)
+                        .text_color(pal.text_primary)
+                        .tabular_nums(true);
+                        let fill_w = (280.0 * ratio).max(if *downloaded > 0 { 4.0 } else { 0.0 });
+                        ui.row()
+                            .w(280)
+                            .h(8)
+                            .bg(pal.subtle_bg)
+                            .rounded(4)
+                            .children(|ui| {
+                                if fill_w > 0.0 {
+                                    ui.row()
+                                        .w(fill_w)
+                                        .h(8)
+                                        .bg(pal.accent)
+                                        .rounded(4)
+                                        .children(|_| {});
+                                }
+                            });
+                    }
+                    UpdateStage::Extracting => {
+                        ui.text("正在校验并解压更新包，即将自动覆盖重启...")
+                            .text_size(13)
+                            .text_color(pal.text_primary);
+                    }
+                    UpdateStage::Error(err) => {
+                        ui.row()
+                            .w_fill()
+                            .p(8)
+                            .rounded(6)
+                            .bg(pal.danger_soft)
+                            .children(|ui| {
+                                ui.text(format!("更新失败：{err}"))
+                                    .text_size(12)
+                                    .text_color(pal.danger_text);
+                            });
+                        ui.text("可在「设置 → 关于与更新 → 更新镜像」切换其他加速镜像或直连后重试。")
+                            .text_size(12)
+                            .text_color(pal.text_tertiary);
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.spacer();
+                            if ui.button("关闭").ghost().clicked() {
+                                close_now = true;
+                            }
+                            if ui.button("重试").primary().clicked() {
+                                retry_check = true;
+                            }
+                        });
+                    }
+                }
+            });
+        });
+
+    if let Some(info) = start_info {
+        app.start_download_update(info);
+    } else if retry_check {
+        app.start_check_update();
+    } else if close_now {
+        app.close_update_dialog();
+        ui.close_dialog("update");
     }
 }

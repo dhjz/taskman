@@ -235,8 +235,72 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 );
             });
 
-            // About & AGPL-3.0-or-later attribution
-            section_card(ui, pal, "关于与开源声明", |ui| {
+            // About & updates
+            section_card(ui, pal, "关于与更新", |ui| {
+                row_item(
+                    ui,
+                    pal,
+                    "软件更新",
+                    &format!("当前版本：v{}", crate::updater::current_version()),
+                    |ui| {
+                        if ui
+                            .button("检查更新")
+                            .primary()
+                            .small()
+                            .clicked()
+                        {
+                            app.start_check_update();
+                        }
+                    },
+                );
+
+                ui.row().w_fill().h(1).bg(pal.divider);
+
+                row_item(
+                    ui,
+                    pal,
+                    "更新镜像",
+                    "用于加速 GitHub Release 检查与下载，留空为直连 GitHub",
+                    |ui| {
+                        let cur = app.cfg.update_mirror.trim().to_string();
+                        let in_presets = crate::updater::MIRROR_PRESETS
+                            .iter()
+                            .any(|(u, _)| *u == cur);
+                        let mut selected = if in_presets {
+                            cur.clone()
+                        } else {
+                            "__custom__".into()
+                        };
+                        let mut opts: Vec<(String, &'static str)> = crate::updater::MIRROR_PRESETS
+                            .iter()
+                            .map(|(u, label)| ((*u).to_string(), *label))
+                            .collect();
+                        if !in_presets {
+                            opts.push(("__custom__".into(), "自定义"));
+                        }
+                        let mut changed = false;
+                        if ui.select(&mut selected, &opts).small().changed()
+                            && selected != "__custom__"
+                        {
+                            app.cfg.update_mirror = selected;
+                            changed = true;
+                        }
+                        if ui
+                            .text_input(&mut app.cfg.update_mirror)
+                            .placeholder("https://...")
+                            .w(180)
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        if changed {
+                            app.cfg.save();
+                        }
+                    },
+                );
+
+                ui.row().w_fill().h(1).bg(pal.divider);
+
                 ui.text(format!("TaskMan v{}", env!("CARGO_PKG_VERSION")))
                     .text_size(13)
                     .font_bold()

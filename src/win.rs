@@ -50,6 +50,7 @@ pub enum TrayEvent {
     OpenSettings,
     ToggleAutostart,
     RelaunchAdmin,
+    CheckUpdate,
     Quit,
 }
 
@@ -295,6 +296,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     if !is_elevated() {
         append(4, "以管理员身份重启", MF_STRING);
     }
+    append(7, "检查更新", MF_STRING);
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
     append(
         0,
@@ -329,6 +331,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         4 => emit(TrayEvent::RelaunchAdmin),
         5 => emit(TrayEvent::Quit),
         6 => emit(TrayEvent::ToggleAutostart),
+        7 => emit(TrayEvent::CheckUpdate),
         _ => {}
     }
 }

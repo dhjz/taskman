@@ -6,6 +6,7 @@ mod format;
 mod model;
 mod sampler;
 mod theme;
+mod updater;
 mod views;
 #[cfg(windows)]
 mod win;

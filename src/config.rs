@@ -58,6 +58,8 @@ pub struct AppConfig {
     pub conn_sort_desc: bool,
     /// Connections protocol filter ("all" | "tcp" | "udp" | "listen").
     pub conn_filter: String,
+    /// GitHub release mirror prefix for checking/downloading updates. Empty means direct GitHub.
+    pub update_mirror: String,
 }
 
 impl Default for AppConfig {
@@ -81,16 +83,25 @@ impl Default for AppConfig {
             conn_sort_col: 2,
             conn_sort_desc: false,
             conn_filter: "all".into(),
+            update_mirror: "https://x.199311.xyz/".into(),
         }
     }
 }
 
-/// Stores portable configuration in `<exe_dir>\data\config.json`.
-pub fn config_path() -> PathBuf {
+pub fn exe_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("data").join("config.json")))
-        .unwrap_or_else(|| PathBuf::from("data").join("config.json"))
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn data_dir() -> PathBuf {
+    exe_dir().join("data")
+}
+
+/// Stores portable configuration in `<exe_dir>\data\config.json`.
+pub fn config_path() -> PathBuf {
+    data_dir().join("config.json")
 }
 
 impl AppConfig {

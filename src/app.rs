@@ -20,6 +20,16 @@ use crate::views;
 #[cfg(windows)]
 use crate::win::{self, TrayEvent, TrayHandle};
 
+#[derive(Debug, Clone)]
+pub enum UpdateStage {
+    Checking,
+    UpToDate { current: String },
+    Available(crate::updater::UpdateInfo),
+    Downloading { downloaded: u64, total: u64 },
+    Extracting,
+    Error(String),
+}
+
 pub struct TaskManApp {
     pub cfg: AppConfig,
     pub page: Page,
@@ -90,6 +100,10 @@ pub struct TaskManApp {
     pub file_lock_rx: Option<mpsc::Receiver<Result<LockReport, String>>>,
     pub pending_kill: Option<PendingKill>,
     pub open_dialog_queue: Option<&'static str>,
+
+    // Software updater state
+    pub update_stage: Option<UpdateStage>,
+    update_rx: Option<mpsc::Receiver<crate::updater::UpdateProgress>>,
 
     // Toast queue (flushed in ui())
     toasts: Vec<(String, Tone)>,
@@ -210,6 +224,8 @@ impl TaskManApp {
             file_lock_rx: None,
             pending_kill: None,
             open_dialog_queue: None,
+            update_stage: None,
+            update_rx: None,
             toasts: Vec::new(),
             #[cfg(windows)]
             tray_handle: None,
@@ -620,6 +636,95 @@ impl TaskManApp {
                 self.allow_quit = true;
             }
             Err(e) => self.toast(e, Tone::Warning),
+        }
+    }
+
+    fn wake_fn(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
+        self.ui_waker.clone().map(|w| {
+            Box::new(move || {
+                w.wake();
+            }) as Box<dyn Fn() + Send + Sync>
+        })
+    }
+
+    pub fn start_check_update(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_stage = Some(UpdateStage::Checking);
+        self.open_dialog_queue = Some("update");
+        crate::updater::spawn_check(self.cfg.update_mirror.clone(), tx, self.wake_fn());
+    }
+
+    pub fn start_download_update(&mut self, info: crate::updater::UpdateInfo) {
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_stage = Some(UpdateStage::Downloading {
+            downloaded: 0,
+            total: info.size,
+        });
+        crate::updater::spawn_download_and_extract(info, tx, self.wake_fn());
+    }
+
+    pub fn close_update_dialog(&mut self) {
+        self.update_stage = None;
+        self.update_rx = None;
+    }
+
+    fn poll_update_events(&mut self) {
+        let mut finished = false;
+        let mut apply_staging: Option<std::path::PathBuf> = None;
+        if let Some(rx) = &self.update_rx {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    crate::updater::UpdateProgress::Checking => {
+                        self.update_stage = Some(UpdateStage::Checking);
+                    }
+                    crate::updater::UpdateProgress::CheckDone(Ok(
+                        crate::updater::CheckResult::UpToDate { current },
+                    )) => {
+                        self.update_stage = Some(UpdateStage::UpToDate { current });
+                        finished = true;
+                    }
+                    crate::updater::UpdateProgress::CheckDone(Ok(
+                        crate::updater::CheckResult::Available(info),
+                    )) => {
+                        self.update_stage = Some(UpdateStage::Available(info));
+                        finished = true;
+                    }
+                    crate::updater::UpdateProgress::CheckDone(Err(err)) => {
+                        self.update_stage = Some(UpdateStage::Error(err));
+                        finished = true;
+                    }
+                    crate::updater::UpdateProgress::Downloading { downloaded, total } => {
+                        self.update_stage = Some(UpdateStage::Downloading { downloaded, total });
+                    }
+                    crate::updater::UpdateProgress::Extracting => {
+                        self.update_stage = Some(UpdateStage::Extracting);
+                    }
+                    crate::updater::UpdateProgress::ReadyToApply(staging) => {
+                        self.update_stage = Some(UpdateStage::Extracting);
+                        apply_staging = Some(staging);
+                        finished = true;
+                    }
+                    crate::updater::UpdateProgress::Error(err) => {
+                        self.update_stage = Some(UpdateStage::Error(err));
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.update_rx = None;
+        }
+        if let Some(staging) = apply_staging {
+            match crate::updater::launch_apply_and_restart(&staging) {
+                Ok(()) => {
+                    self.allow_quit = true;
+                }
+                Err(err) => {
+                    self.update_stage = Some(UpdateStage::Error(err));
+                }
+            }
         }
     }
 
@@ -1156,6 +1261,9 @@ impl App for TaskManApp {
             self.file_lock_rx = None;
         }
 
+        // Drain software updater progress events.
+        self.poll_update_events();
+
         // Handle pending hide request from close_requested().
         if self.hide_requested {
             self.hide_requested = false;
@@ -1224,6 +1332,14 @@ impl App for TaskManApp {
                     }
                     TrayEvent::RelaunchAdmin => {
                         self.trigger_relaunch_admin();
+                    }
+                    TrayEvent::CheckUpdate => {
+                        if let Some(s) = &self.sampler {
+                            s.set_hidden(false);
+                            s.refresh_now();
+                        }
+                        app.focus_window(Window::MAIN);
+                        self.start_check_update();
                     }
                     TrayEvent::ToggleAutostart => {
                         let next = !self.autostart;
