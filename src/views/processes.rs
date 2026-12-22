@@ -1,0 +1,672 @@
+use cpui::{Align, IconName, Sizing, TableColumn, Tone, Ui};
+
+use crate::app::TaskManApp;
+use crate::format::{
+    fmt_bytes, fmt_mhz, fmt_percent, fmt_percent_int, fmt_rate, fmt_temp, fmt_watts,
+};
+use crate::model::{Page, PerfDevice, ProcessDisplayRow};
+use crate::theme::Palette;
+
+use super::detail_panel;
+
+pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    ui.column().w_fill().h_fill().children(|ui| {
+        // 5 real-time numeric KPI cards (NO sparklines, per design spec)
+        render_kpi_strip(app, ui, pal);
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        // Main area: process table + optional resizable right detail panel
+        if app.cfg.show_detail_panel {
+            let mut dw = app.cfg.detail_panel_width as f32;
+            ui.resizable(&mut dw)
+                .size_second()
+                .min(250.0)
+                .max(460.0)
+                .min_rest(540.0)
+                .first(|ui| render_process_pane(app, ui, pal))
+                .second(|ui| detail_panel::render(app, ui, pal));
+            let new_w = dw.round() as u32;
+            if new_w != app.cfg.detail_panel_width {
+                app.cfg.detail_panel_width = new_w;
+            }
+        } else {
+            render_process_pane(app, ui, pal);
+        }
+    });
+}
+
+fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    let Some(snap) = app.snapshot.clone() else {
+        ui.row()
+            .w_fill()
+            .h(74)
+            .px(12)
+            .items_center()
+            .children(|ui| {
+                ui.text("正在初始化系统采集器...")
+                    .text_size(13)
+                    .text_color(pal.text_tertiary);
+            });
+        return;
+    };
+
+    let sys = &snap.system;
+    let hw = &snap.hardware;
+
+    let cpu_pct = fmt_percent_int(sys.cpu);
+    let cpu_temp = hw.cpu_sensors.as_ref().and_then(|s| s.history_celsius());
+    let cpu_sub = {
+        let mut parts = Vec::new();
+        parts.push(fmt_mhz(hw.cpu_mhz));
+        if let Some(w) = hw.power.package {
+            parts.push(fmt_watts(Some(w)));
+        }
+        if let Some(t) = cpu_temp {
+            parts.push(fmt_temp(Some(t)));
+        }
+        parts.join(" · ")
+    };
+
+    let mem_pct = if sys.mem_total > 0 {
+        sys.mem_used as f32 / sys.mem_total as f32 * 100.0
+    } else {
+        0.0
+    };
+    let mem_pct_str = fmt_percent_int(mem_pct);
+    let mem_val = format!("{:.1}", sys.mem_used as f64 / (1024.0 * 1024.0 * 1024.0));
+    let mem_unit = format!(
+        "/ {:.1} GB",
+        sys.mem_total as f64 / (1024.0 * 1024.0 * 1024.0)
+    );
+    let mem_sub = format!(
+        "可用 {} · 提交 {}",
+        fmt_bytes(sys.mem_available),
+        fmt_bytes(sys.commit_used)
+    );
+
+    let disk_read: u64 = hw.disks.iter().map(|d| d.read.unwrap_or(0)).sum();
+    let disk_write: u64 = hw.disks.iter().map(|d| d.write.unwrap_or(0)).sum();
+    let disk_active = hw
+        .disks
+        .iter()
+        .filter_map(|d| d.active)
+        .reduce(f32::max)
+        .unwrap_or(0.0);
+    let disk_sub = format!(
+        "活动 {} · 读 {} / 写 {}",
+        fmt_percent_int(disk_active),
+        fmt_rate(disk_read),
+        fmt_rate(disk_write)
+    );
+
+    let net_rx: u64 = hw.nics.iter().map(|n| n.rx).sum();
+    let net_tx: u64 = hw.nics.iter().map(|n| n.tx).sum();
+    let net_sub = format!("收 {} · 发 {}", fmt_rate(net_rx), fmt_rate(net_tx));
+
+    let (gpu_val, gpu_sub) = if let Some(g) = hw.gpus.iter().max_by(|a, b| a.util.total_cmp(&b.util))
+    {
+        let mut parts = Vec::new();
+        if let Some(t) = g.temperature {
+            parts.push(fmt_temp(Some(t)));
+        }
+        if let Some(w) = g.board_power {
+            parts.push(fmt_watts(Some(w)));
+        }
+        if parts.is_empty() {
+            parts.push(format!("显存 {}", fmt_bytes(g.dedicated_used)));
+        }
+        (fmt_percent_int(g.util), parts.join(" · "))
+    } else {
+        ("—".into(), "未检测到 GPU".into())
+    };
+
+    ui.row().w_fill().px(12).py(10).gap(8).children(|ui| {
+        if kpi_card(ui, pal, pal.cpu, "CPU", &cpu_pct, "", None, &cpu_sub) {
+            app.page = Page::Performance;
+            app.perf_device = PerfDevice::Cpu;
+        }
+        if kpi_card(
+            ui,
+            pal,
+            pal.mem,
+            "内存",
+            &mem_val,
+            &mem_unit,
+            Some(&mem_pct_str),
+            &mem_sub,
+        ) {
+            app.page = Page::Performance;
+            app.perf_device = PerfDevice::Memory;
+        }
+        if kpi_card(
+            ui,
+            pal,
+            pal.disk,
+            "磁盘",
+            &fmt_rate(disk_read.saturating_add(disk_write)),
+            "",
+            None,
+            &disk_sub,
+        ) {
+            app.page = Page::Performance;
+            app.perf_device = PerfDevice::Disk(0);
+        }
+        if kpi_card(
+            ui,
+            pal,
+            pal.net,
+            "网络",
+            &fmt_rate(net_rx.saturating_add(net_tx)),
+            "",
+            None,
+            &net_sub,
+        ) {
+            app.page = Page::Performance;
+            app.perf_device = PerfDevice::Nic(0);
+        }
+        if kpi_card(ui, pal, pal.gpu, "GPU", &gpu_val, "", None, &gpu_sub) {
+            app.page = Page::Performance;
+            app.perf_device = PerfDevice::Gpu(0);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kpi_card(
+    ui: &mut Ui<'_>,
+    pal: Palette,
+    dot_color: cpui::Color,
+    title: &str,
+    big_val: &str,
+    unit: &str,
+    badge_bold: Option<&str>,
+    sub: &str,
+) -> bool {
+    let (_, resp) = ui
+        .column()
+        .w_fill()
+        .min_w(0)
+        .px(12)
+        .py(9)
+        .gap(4)
+        .rounded(9)
+        .bg(pal.card_bg)
+        .border(1.0, pal.border_soft)
+        .hover(|s| s.bg(pal.subtle_bg))
+        .children_with_response(|ui| {
+            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                ui.row().w(7).h(7).rounded(4).bg(dot_color);
+                ui.text(title).text_size(12).font_bold().text_color(pal.text_secondary);
+                if let Some(badge) = badge_bold {
+                    ui.spacer();
+                    ui.text(badge)
+                        .text_size(12)
+                        .font_bold()
+                        .text_color(if pal.is_dark {
+                            pal.text_primary
+                        } else {
+                            cpui::Color::hex(0x000000)
+                        })
+                        .tabular_nums(true);
+                }
+            });
+            ui.row().gap(4).items_end().children(|ui| {
+                ui.text(big_val)
+                    .text_size(21)
+                    .font_bold()
+                    .text_color(pal.text_primary)
+                    .tabular_nums(true);
+                if !unit.is_empty() {
+                    ui.text(unit)
+                        .text_size(12)
+                        .text_color(pal.text_tertiary)
+                        .tabular_nums(true);
+                }
+            });
+            ui.text(sub)
+                .text_size(12)
+                .text_color(pal.text_tertiary)
+                .tabular_nums(true);
+        });
+    resp.clicked()
+}
+
+fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    let rows = app.ensure_process_rows();
+
+    let proc_count = app
+        .snapshot
+        .as_ref()
+        .map(|s| s.processes.len())
+        .unwrap_or(0);
+
+    ui.column().w_fill().h_fill().min_h(0).children(|ui| {
+        ui.row()
+            .w_fill()
+            .h(34)
+            .px(12)
+            .gap(8)
+            .items_center()
+            .bg(pal.card_bg)
+            .children(|ui| {
+                ui.text(format!("{proc_count} 个进程"))
+                    .text_size(12)
+                    .font_bold()
+                    .text_color(pal.text_primary)
+                    .tabular_nums(true);
+
+                ui.spacer();
+
+                if ui
+                    .button(if app.cfg.group_processes {
+                        "分组视图"
+                    } else {
+                        "平铺视图"
+                    })
+                    .icon(IconName::Layers)
+                    .ghost()
+                    .small()
+                    .tooltip("切换分组 / 平铺显示")
+                    .clicked()
+                {
+                    app.cfg.group_processes = !app.cfg.group_processes;
+                    app.cfg.save();
+                }
+
+                if app.cfg.group_processes
+                    && !app.expanded_groups.is_empty()
+                    && ui
+                        .button("全部折叠")
+                        .ghost()
+                        .small()
+                        .tooltip("折叠所有已展开的进程组")
+                        .clicked()
+                {
+                    app.expanded_groups.clear();
+                    app.mark_rows_dirty();
+                }
+
+                if let Some(sel_proc) = app.selected_process() {
+                    ui.column().w(1).h(14).bg(pal.divider);
+                    if ui
+                        .button(if sel_proc.efficiency {
+                            "退出效率模式"
+                        } else {
+                            "效率模式"
+                        })
+                        .ghost()
+                        .small()
+                        .clicked()
+                    {
+                        app.set_efficiency(&sel_proc, !sel_proc.efficiency);
+                    }
+                    if ui.button("结束任务").danger().small().clicked() {
+                        app.request_kill(&sel_proc, false);
+                    }
+                }
+            });
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut icon_map: Vec<Option<cpui::Bitmap>> = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let id = match r {
+                ProcessDisplayRow::SectionHeader { .. } => None,
+                ProcessDisplayRow::GroupParent { representative, .. } => representative.icon,
+                ProcessDisplayRow::Process { row, .. } => row.icon,
+            };
+            icon_map.push(app.get_icon(id));
+        }
+
+        let mem_total = app
+            .snapshot
+            .as_ref()
+            .map(|s| s.system.mem_total.max(1))
+            .unwrap_or(1);
+
+        let columns = [
+            TableColumn::new("名称")
+                .w(Sizing::Fixed(270.0))
+                .sortable()
+                .resizable(),
+            TableColumn::new("CPU")
+                .w(78.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+            TableColumn::new("内存")
+                .w(96.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+            TableColumn::new("磁盘")
+                .w(98.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+            TableColumn::new("网络")
+                .w(98.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+            TableColumn::new("GPU")
+                .w(74.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+            TableColumn::new("PID")
+                .w(76.0)
+                .align(Align::End)
+                .sortable()
+                .resizable(),
+        ];
+
+        let mut clicked_group: Option<String> = None;
+        let prev_sel = app.selected_proc_row;
+        let prev_sort = app.proc_sort;
+
+        let table_resp = ui
+            .table(&columns, rows.len())
+            .h_fill()
+            .row_height(34.0)
+            .selected(&mut app.selected_proc_row)
+            .sort(&mut app.proc_sort)
+            .column_widths(&mut app.proc_col_widths)
+            .show(|row_ui, i| match &rows[i] {
+                ProcessDisplayRow::SectionHeader {
+                    kind,
+                    count,
+                    cpu,
+                    mem,
+                    disk,
+                    net,
+                    gpu,
+                } => {
+                    row_ui.cell(|ui| {
+                        ui.row().gap(6).items_center().children(|ui| {
+                            ui.text(kind.label()).text_size(12).font_bold().text_color(pal.accent);
+                            ui.text(format!("({count})"))
+                                .text_size(12)
+                                .text_color(pal.text_tertiary)
+                                .tabular_nums(true);
+                        });
+                    });
+                    row_ui
+                        .text(fmt_percent(*cpu))
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                    row_ui
+                        .text(fmt_bytes(*mem))
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                    row_ui
+                        .text(fmt_rate(*disk))
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                    row_ui
+                        .text(fmt_rate(*net))
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                    row_ui
+                        .text(fmt_percent(*gpu))
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                    row_ui.text("").text_size(12);
+                }
+                ProcessDisplayRow::GroupParent {
+                    group_key,
+                    display_name,
+                    count,
+                    expanded,
+                    cpu,
+                    mem,
+                    disk_read,
+                    disk_write,
+                    net,
+                    gpu,
+                    any_efficiency,
+                    any_suspended,
+                    ..
+                } => {
+                    let key_clone = group_key.clone();
+                    let icon_opt = icon_map[i].clone();
+                    let disk_sum = disk_read.saturating_add(*disk_write);
+                    row_ui.cell(|ui| {
+                        let (_, r) = ui
+                            .row()
+                            .w_fill()
+                            .gap(6)
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui.text(if *expanded { "▾" } else { "▸" })
+                                    .text_size(12)
+                                    .text_color(pal.text_tertiary);
+                                if let Some(bmp) = icon_opt {
+                                    ui.image(&bmp).w(16).h(16);
+                                } else {
+                                    ui.icon(IconName::Layers)
+                                        .size(14)
+                                        .text_color(pal.text_tertiary);
+                                }
+                                ui.text(display_name).text_size(12).text_color(pal.text_primary);
+                                ui.text(format!("({count})"))
+                                    .text_size(12)
+                                    .text_color(pal.text_tertiary)
+                                    .tabular_nums(true);
+                                if *any_efficiency {
+                                    ui.text("🍃").text_size(12);
+                                }
+                                if *any_suspended {
+                                    ui.text("已暂停").text_size(12).text_color(pal.warn);
+                                }
+                            });
+                        if r.clicked() {
+                            clicked_group = Some(key_clone);
+                        }
+                    });
+                    heat_cell(row_ui, &fmt_percent(*cpu), *cpu / 50.0, pal);
+                    heat_cell(
+                        row_ui,
+                        &fmt_bytes(*mem),
+                        (*mem as f64 / mem_total as f64 * 3.0) as f32,
+                        pal,
+                    );
+                    heat_cell(
+                        row_ui,
+                        &fmt_rate(disk_sum),
+                        disk_sum as f32 / (50.0 * 1024.0 * 1024.0),
+                        pal,
+                    );
+                    heat_cell(
+                        row_ui,
+                        &fmt_rate(*net),
+                        *net as f32 / (10.0 * 1024.0 * 1024.0),
+                        pal,
+                    );
+                    heat_cell(row_ui, &fmt_percent(*gpu), *gpu / 50.0, pal);
+                    row_ui.text("").text_size(12);
+                }
+                ProcessDisplayRow::Process { row: p, indent } => {
+                    let icon_opt = icon_map[i].clone();
+                    let display = p
+                        .description
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&p.name);
+                    let disk_sum = p
+                        .disk_read
+                        .unwrap_or(p.io_read)
+                        .saturating_add(p.disk_write.unwrap_or(p.io_write));
+                    let net_sum = p.net_received.saturating_add(p.net_sent);
+
+                    row_ui.cell(|ui| {
+                        ui.row()
+                            .pl(if *indent { 26.0 } else { 14.0 })
+                            .gap(6)
+                            .items_center()
+                            .children(|ui| {
+                                if let Some(bmp) = icon_opt {
+                                    ui.image(&bmp).w(15).h(15);
+                                } else {
+                                    ui.icon(IconName::Cpu)
+                                        .size(13)
+                                        .text_color(pal.text_tertiary);
+                                }
+                                ui.text(display).text_size(12).text_color(pal.text_primary);
+                                if p.efficiency {
+                                    ui.text("🍃").text_size(12);
+                                }
+                                if p.suspended {
+                                    ui.text("已暂停").text_size(12).text_color(pal.warn);
+                                }
+                            });
+                    });
+                    heat_cell(row_ui, &fmt_percent(p.cpu), p.cpu / 50.0, pal);
+                    heat_cell(
+                        row_ui,
+                        &fmt_bytes(p.private_ws),
+                        (p.private_ws as f64 / mem_total as f64 * 3.0) as f32,
+                        pal,
+                    );
+                    heat_cell(
+                        row_ui,
+                        &fmt_rate(disk_sum),
+                        disk_sum as f32 / (50.0 * 1024.0 * 1024.0),
+                        pal,
+                    );
+                    heat_cell(
+                        row_ui,
+                        &fmt_rate(net_sum),
+                        net_sum as f32 / (10.0 * 1024.0 * 1024.0),
+                        pal,
+                    );
+                    heat_cell(row_ui, &fmt_percent(p.gpu), p.gpu / 50.0, pal);
+                    row_ui
+                        .text(p.pid.to_string())
+                        .text_size(12)
+                        .text_color(pal.text_secondary)
+                        .tabular_nums(true);
+                }
+            });
+
+        if app.proc_sort != prev_sort {
+            if let Some(s) = app.proc_sort {
+                app.cfg.proc_sort_col = s.column;
+                app.cfg.proc_sort_desc = s.direction == cpui::SortDirection::Descending;
+                app.cfg.save();
+            }
+            app.mark_rows_dirty();
+        }
+
+        if let Some(key) = clicked_group {
+            if !app.expanded_groups.insert(key.clone()) {
+                app.expanded_groups.remove(&key);
+            }
+            app.mark_rows_dirty();
+        }
+
+        if app.selected_proc_row != prev_sel {
+            match app.selected_proc_row.and_then(|idx| rows.get(idx)) {
+                Some(ProcessDisplayRow::Process { row, .. }) => {
+                    app.selected_pid = Some(row.pid);
+                    app.selected_group_key = None;
+                }
+                Some(ProcessDisplayRow::GroupParent {
+                    representative,
+                    group_key,
+                    ..
+                }) => {
+                    app.selected_pid = Some(representative.pid);
+                    app.selected_group_key = Some(group_key.clone());
+                }
+                _ => {
+                    app.selected_pid = None;
+                    app.selected_group_key = None;
+                }
+            }
+        }
+
+        if let Some(sel_idx) = app.selected_proc_row {
+            let target_proc = match rows.get(sel_idx) {
+                Some(ProcessDisplayRow::Process { row, .. }) => Some(row.clone()),
+                Some(ProcessDisplayRow::GroupParent { representative, .. }) => {
+                    Some(representative.clone())
+                }
+                _ => None,
+            };
+            if let Some(p) = target_proc {
+                ui.context_menu(&table_resp.response()).children(|ui| {
+                    if ui.menu_item("结束任务").icon(IconName::Stop).clicked() {
+                        app.request_kill(&p, false);
+                    }
+                    if ui.menu_item("结束进程树").icon(IconName::Trash).clicked() {
+                        app.request_kill(&p, true);
+                    }
+                    ui.separator();
+                    let eff_label = if p.efficiency {
+                        "关闭效率模式"
+                    } else {
+                        "开启效率模式"
+                    };
+                    if ui.menu_item(eff_label).icon(IconName::Zap).clicked() {
+                        app.set_efficiency(&p, !p.efficiency);
+                    }
+                    ui.separator();
+                    if let Some(path) = p.path.as_deref() {
+                        if ui
+                            .menu_item("打开文件位置")
+                            .icon(IconName::FolderOpen)
+                            .clicked()
+                        {
+                            #[cfg(windows)]
+                            if let Err(e) = crate::win::open_file_location(path) {
+                                app.toast(e, Tone::Warning);
+                            }
+                        }
+                        if ui.menu_item("属性").icon(IconName::Info).clicked() {
+                            #[cfg(windows)]
+                            if let Err(e) = crate::win::show_file_properties(path) {
+                                app.toast(e, Tone::Warning);
+                            }
+                        }
+                        if ui.menu_item("复制路径").icon(IconName::Copy).clicked() {
+                            ui.copy_text(path);
+                            app.toast("已复制进程路径", Tone::Success);
+                        }
+                    }
+                    if ui.menu_item("复制 PID").icon(IconName::Copy).clicked() {
+                        ui.copy_text(p.pid.to_string());
+                        app.toast(format!("已复制 PID：{}", p.pid), Tone::Success);
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn heat_cell(row_ui: &mut cpui::TableRow<'_, '_>, text: &str, ratio: f32, pal: Palette) {
+    let bg = pal.heat_bg(ratio);
+    row_ui.cell(|ui| {
+        let mut r = ui
+            .row()
+            .w_fill()
+            .h_fill()
+            .px(6)
+            .justify_end()
+            .items_center();
+        if let Some(c) = bg {
+            r = r.bg(c);
+        }
+        r.children(|ui| {
+            ui.text(text)
+                .text_size(12)
+                .text_color(pal.text_primary)
+                .tabular_nums(true);
+        });
+    });
+}

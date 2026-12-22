@@ -1,0 +1,10 @@
+[package]
+name = "argus-service"
+description = "TaskMan local no-op stub replacing Argus privileged Windows service (keeps argus-app verbatim)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+argus-core = { path = "../argus-core" }

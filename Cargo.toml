@@ -1,0 +1,56 @@
+[package]
+name = "TaskMan"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+description = "TaskMan · 原生 Windows 任务管理器（Rust + CPUI 0.4.3 + Argus 后端）"
+license = "AGPL-3.0-or-later"
+
+[[bin]]
+name = "TaskMan"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.argus-core]
+opt-level = 2
+
+[profile.dev.package.argus-view-logic]
+opt-level = 2
+
+[dependencies]
+cpui = { version = "=0.4.3", features = ["png"] }
+argus-core = { path = "vendor/argus/crates/argus-core" }
+argus-view-logic = { path = "vendor/argus/crates/argus-view-logic" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
