@@ -5,12 +5,14 @@ use cpui::{
 
 use crate::app::TaskManApp;
 use crate::format::{
-    disk_bus_zh, fmt_bytes, fmt_link_speed, fmt_mhz, fmt_mhz_f32, fmt_percent_int, fmt_rate,
-    fmt_rate_opt, fmt_temp, fmt_uptime_compact, fmt_watts, nic_kind_zh,
+    disk_bus_zh, fmt_bytes, fmt_bytes_u128, fmt_count, fmt_link_speed, fmt_mhz, fmt_mhz_f32,
+    fmt_percent_int, fmt_rate, fmt_rate_opt, fmt_temp, fmt_uptime_compact, fmt_watts, nic_kind_zh,
 };
 use crate::model::PerfDevice;
 use crate::sampler::HISTORY_LEN;
 use crate::theme::Palette;
+
+const PERF_CHART_HEIGHT: f32 = 160.0;
 
 pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
     let Some(snap) = app.snapshot.clone() else {
@@ -140,7 +142,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 .w_fill()
                 .h_fill()
                 .p(18)
-                .gap(14)
+                .gap(8)
                 .rounded(12)
                 .bg(pal.card_bg)
                 .border(1.0, pal.border_soft)
@@ -171,7 +173,7 @@ fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core
         100.0,
         "% 利用率（浅线内核态）",
         "100%",
-        240.0,
+        PERF_CHART_HEIGHT,
     );
 
     if !sys.cores.is_empty() {
@@ -253,7 +255,17 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
     header(ui, pal, "内存", title_right.trim());
 
     let data: Vec<f32> = app.history.mem_pct.iter().copied().collect();
-    draw_area_chart(ui, pal, pal.mem, &data, None, 100.0, "内存使用率", "100%", 240.0);
+    draw_area_chart(
+        ui,
+        pal,
+        pal.mem,
+        &data,
+        None,
+        100.0,
+        "内存使用率",
+        "100%",
+        PERF_CHART_HEIGHT,
+    );
 
     let metrics = [
         ("使用中", fmt_bytes(sys.mem_used)),
@@ -287,7 +299,7 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
 }
 
 fn render_disk(
-    app: &TaskManApp,
+    app: &mut TaskManApp,
     ui: &mut Ui<'_>,
     pal: Palette,
     snap: &argus_core::Snapshot,
@@ -297,7 +309,9 @@ fn render_disk(
         ui.text("未找到该磁盘").text_color(pal.text_tertiary);
         return;
     };
-    let title = format!("磁盘 {}", d.info.index);
+    let disk_index = d.info.index;
+    let disk_temp = d.temperature;
+    let title = format!("磁盘 {disk_index}");
     header(ui, pal, &title, &d.info.model);
 
     let data: Vec<f32> = app
@@ -306,7 +320,17 @@ fn render_disk(
         .get(idx)
         .map(|q| q.iter().copied().collect())
         .unwrap_or_default();
-    draw_area_chart(ui, pal, pal.disk, &data, None, 100.0, "活动时间", "100%", 240.0);
+    draw_area_chart(
+        ui,
+        pal,
+        pal.disk,
+        &data,
+        None,
+        100.0,
+        "活动时间",
+        "100%",
+        PERF_CHART_HEIGHT,
+    );
 
     let metrics = [
         ("活动时间", fmt_percent_int(d.active.unwrap_or(0.0))),
@@ -318,7 +342,7 @@ fn render_disk(
         ),
         ("容量", fmt_bytes(d.info.size)),
         ("类型", disk_bus_zh(d.info.bus, d.info.ssd)),
-        ("温度", fmt_temp(d.temperature)),
+        ("温度", fmt_temp(disk_temp)),
         (
             "卷",
             if d.info.volumes.is_empty() {
@@ -329,6 +353,326 @@ fn render_disk(
         ),
     ];
     spec_grid(ui, pal, &metrics, 3);
+
+    render_disk_smart(app, ui, pal, disk_index, disk_temp);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SmartHealthLevel {
+    Unknown,
+    Good,
+    Warn,
+    Bad,
+}
+
+fn evaluate_smart_health(
+    details: &argus_core::hardware::disk_details::DiskDetails,
+) -> (SmartHealthLevel, Vec<&'static str>) {
+    let mut level = SmartHealthLevel::Unknown;
+    let mut reasons = Vec::new();
+    let bump = |cur: &mut SmartHealthLevel, next: SmartHealthLevel| {
+        let rank = |l| match l {
+            SmartHealthLevel::Unknown => 0,
+            SmartHealthLevel::Good => 1,
+            SmartHealthLevel::Warn => 2,
+            SmartHealthLevel::Bad => 3,
+        };
+        if rank(next) > rank(*cur) {
+            *cur = next;
+        }
+    };
+
+    if let Some(sh) = &details.smart_health {
+        if sh.predict_failure == Some(true) {
+            bump(&mut level, SmartHealthLevel::Bad);
+            reasons.push("系统预测该磁盘可能出现故障");
+        } else if sh.predict_failure == Some(false) {
+            bump(&mut level, SmartHealthLevel::Good);
+        }
+    }
+
+    if let Some(nh) = &details.nvme_health {
+        bump(&mut level, SmartHealthLevel::Good);
+        let cw = nh.critical_warning;
+        if cw & 0x01 != 0 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("可用备用空间低于阈值");
+        }
+        if cw & 0x02 != 0 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("温度超出安全阈值");
+        }
+        if cw & 0x04 != 0 {
+            bump(&mut level, SmartHealthLevel::Bad);
+            reasons.push("可靠性下降（存在严重介质或内部错误）");
+        }
+        if cw & 0x08 != 0 {
+            bump(&mut level, SmartHealthLevel::Bad);
+            reasons.push("介质已进入只读模式");
+        }
+        if cw & 0x10 != 0 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("易失性内存备份失效");
+        }
+        if cw & 0x20 != 0 {
+            bump(&mut level, SmartHealthLevel::Bad);
+            reasons.push("持久内存区域已变为只读");
+        }
+        if cw & !0x3f != 0 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("存在未知的关键告警标志");
+        }
+        if nh.remaining_life_percent <= 10 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("剩余寿命已低于或等于 10%");
+        }
+        if nh.media_errors.0 > 0 {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("检测到介质与数据完整性错误");
+        }
+        if let Some(temp) = nh.temperature.celsius {
+            if let Some(crit) = details
+                .nvme_identity
+                .as_ref()
+                .and_then(|id| id.critical_temperature_celsius)
+                && temp >= crit
+            {
+                bump(&mut level, SmartHealthLevel::Bad);
+                reasons.push("当前温度达到临界阈值");
+            } else if let Some(warn) = details
+                .nvme_identity
+                .as_ref()
+                .and_then(|id| id.warning_temperature_celsius)
+                && temp >= warn
+            {
+                bump(&mut level, SmartHealthLevel::Warn);
+                reasons.push("当前温度达到告警阈值");
+            }
+        }
+    }
+
+    if let Some(ah) = &details.ata_health {
+        let has_any = ah.remaining_life_percent.is_some()
+            || ah.power_on_hours.is_some()
+            || ah.host_written_bytes.is_some()
+            || ah.host_read_bytes.is_some()
+            || ah.reallocated_sectors.is_some()
+            || ah.pending_sectors.is_some()
+            || ah.offline_uncorrectable.is_some()
+            || ah.uncorrectable_errors.is_some();
+        if has_any {
+            bump(&mut level, SmartHealthLevel::Good);
+        }
+        if let Some(life) = ah.remaining_life_percent
+            && life <= 10
+        {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("剩余寿命已低于或等于 10%");
+        }
+        if ah.uncorrectable_errors.is_some_and(|c| c.0 > 0)
+            || ah.offline_uncorrectable.is_some_and(|c| c.0 > 0)
+        {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("检测到不可纠正错误");
+        }
+        if ah.reallocated_sectors.is_some_and(|c| c.0 > 0) {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("存在重映射扇区");
+        }
+        if ah.pending_sectors.is_some_and(|c| c.0 > 0) {
+            bump(&mut level, SmartHealthLevel::Warn);
+            reasons.push("存在待映射扇区");
+        }
+    }
+
+    (level, reasons)
+}
+
+fn render_disk_smart(
+    app: &mut TaskManApp,
+    ui: &mut Ui<'_>,
+    pal: Palette,
+    disk_index: u32,
+    fallback_temp: Option<f32>,
+) {
+    // On-demand single query per disk when first opened (cached in memory).
+    app.request_disk_smart(disk_index, false);
+
+    let busy = app.disk_smart_busy.contains(&disk_index);
+    let details = app.disk_smart.get(&disk_index).cloned();
+
+    let mut refresh_clicked = false;
+    ui.column().w_fill().gap(4).children(|ui| {
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        ui.row().w_fill().pt(6).items_center().gap(8).children(|ui| {
+            ui.text("S.M.A.R.T. / 健康状态")
+                .text_size(14)
+                .font_bold()
+                .text_color(pal.text_primary);
+
+            let (badge_text, badge_fg, badge_bg) = if busy && details.is_none() {
+                ("读取中…", pal.text_secondary, pal.subtle_bg)
+            } else if let Some(d) = &details {
+                let (level, _) = evaluate_smart_health(d);
+                match level {
+                    SmartHealthLevel::Good => ("良好", pal.ok_text, pal.ok_soft),
+                    SmartHealthLevel::Warn => ("警告", pal.warn_text, pal.warn_soft),
+                    SmartHealthLevel::Bad => ("严重", pal.danger_text, pal.danger_soft),
+                    SmartHealthLevel::Unknown => ("未知", pal.text_secondary, pal.subtle_bg),
+                }
+            } else {
+                ("等待读取", pal.text_secondary, pal.subtle_bg)
+            };
+
+            ui.row()
+                .px(8)
+                .py(2)
+                .rounded(6)
+                .bg(badge_bg)
+                .children(|ui| {
+                    ui.text(badge_text)
+                        .text_size(12)
+                        .font_bold()
+                        .text_color(badge_fg);
+                });
+
+            ui.spacer();
+
+            let btn_label = if busy { "刷新中…" } else { "刷新" };
+            if ui.button(btn_label).clicked() && !busy {
+                refresh_clicked = true;
+            }
+        });
+
+        let Some(d) = &details else {
+            ui.text("正在后台读取磁盘 S.M.A.R.T. 健康信息…")
+                .text_size(12)
+                .text_color(pal.text_tertiary);
+            return;
+        };
+
+        let (level, reasons) = evaluate_smart_health(d);
+        if !reasons.is_empty() {
+            let (fg, bg) = match level {
+                SmartHealthLevel::Bad => (pal.danger_text, pal.danger_soft),
+                SmartHealthLevel::Warn => (pal.warn_text, pal.warn_soft),
+                _ => (pal.text_secondary, pal.subtle_bg),
+            };
+            ui.row()
+                .w_fill()
+                .px(12)
+                .py(8)
+                .rounded(8)
+                .bg(bg)
+                .children(|ui| {
+                    ui.text(reasons.join("；")).text_size(12).text_color(fg);
+                });
+        }
+
+        if !app.elevated && d.needs_smart_supplement() {
+            ui.row()
+                .w_fill()
+                .px(12)
+                .py(8)
+                .rounded(8)
+                .bg(pal.subtle_bg)
+                .border(1.0, pal.border_soft)
+                .children(|ui| {
+                    ui.text("需要管理员权限以查看完整 SATA/ATA SMART 属性")
+                        .text_size(12)
+                        .text_color(pal.text_secondary);
+                });
+        }
+
+        let nh = d.nvme_health.as_ref();
+        let ah = d.ata_health.as_ref();
+        let sh = d.smart_health.as_ref();
+
+        let life_str = if let Some(nh) = nh {
+            match nh.available_spare_percent {
+                Some(spare) => format!("{}%（备用 {}%）", nh.remaining_life_percent, spare),
+                None => format!("{}%", nh.remaining_life_percent),
+            }
+        } else if let Some(ah) = ah
+            && let Some(life) = ah.remaining_life_percent
+        {
+            match ah.available_spare_percent {
+                Some(spare) => format!("{life}%（备用 {spare}%）"),
+                None => format!("{life}%"),
+            }
+        } else {
+            "—".into()
+        };
+
+        let smart_temp = nh
+            .and_then(|h| h.temperature.celsius)
+            .or_else(|| ah.and_then(|h| h.temperature_celsius))
+            .or_else(|| sh.and_then(|h| h.temperature_celsius))
+            .or(fallback_temp);
+
+        let power_on_str = nh
+            .map(|h| h.power_on_hours.0)
+            .or_else(|| ah.and_then(|h| h.power_on_hours.as_ref().map(|c| c.0)))
+            .map_or("—".into(), |hours| format!("{} 小时", fmt_count(hours)));
+
+        let read_total_str = nh
+            .and_then(|h| h.host_read_bytes.as_ref().map(|c| c.0))
+            .or_else(|| ah.and_then(|h| h.host_read_bytes.as_ref().map(|c| c.0)))
+            .map_or("—".into(), fmt_bytes_u128);
+
+        let write_total_str = nh
+            .and_then(|h| h.host_written_bytes.as_ref().map(|c| c.0))
+            .or_else(|| ah.and_then(|h| h.host_written_bytes.as_ref().map(|c| c.0)))
+            .map_or("—".into(), fmt_bytes_u128);
+
+        let error_str = if let Some(nh) = nh {
+            fmt_count(nh.media_errors.0)
+        } else if let Some(ah) = ah {
+            let mut parts = Vec::new();
+            if let Some(c) = &ah.uncorrectable_errors {
+                parts.push(format!("不可纠正 {}", fmt_count(c.0)));
+            }
+            if let Some(c) = &ah.reallocated_sectors {
+                parts.push(format!("重映射 {}", fmt_count(c.0)));
+            }
+            if let Some(c) = &ah.pending_sectors {
+                parts.push(format!("待映射 {}", fmt_count(c.0)));
+            }
+            if let Some(c) = &ah.offline_uncorrectable {
+                parts.push(format!("脱机 {}", fmt_count(c.0)));
+            }
+            if parts.is_empty() {
+                "—".into()
+            } else {
+                parts.join(" · ")
+            }
+        } else {
+            "—".into()
+        };
+
+        let mut smart_metrics = vec![
+            ("剩余寿命", life_str),
+            ("温度", fmt_temp(smart_temp)),
+            ("通电时长", power_on_str),
+            ("累计读取", read_total_str),
+            ("累计写入", write_total_str),
+            ("错误计数", error_str),
+        ];
+
+        if let Some(unsafe_off) = nh
+            .map(|h| h.unsafe_shutdowns.0)
+            .or_else(|| ah.and_then(|h| h.unsafe_shutdowns.as_ref().map(|c| c.0)))
+        {
+            smart_metrics.push(("异常断电", fmt_count(unsafe_off)));
+        }
+
+        spec_grid(ui, pal, &smart_metrics, 3);
+    });
+
+    if refresh_clicked {
+        app.request_disk_smart(disk_index, true);
+    }
 }
 
 fn render_nic(
@@ -371,7 +715,7 @@ fn render_nic(
         max_val,
         "吞吐量（实线接收 / 浅线发送）",
         &fmt_rate(max_val as u64),
-        240.0,
+        PERF_CHART_HEIGHT,
     );
 
     let metrics = [
@@ -420,7 +764,17 @@ fn render_gpu(
         .get(idx)
         .map(|q| q.iter().copied().collect())
         .unwrap_or_default();
-    draw_area_chart(ui, pal, pal.gpu, &data, None, 100.0, "% 利用率", "100%", 240.0);
+    draw_area_chart(
+        ui,
+        pal,
+        pal.gpu,
+        &data,
+        None,
+        100.0,
+        "% 利用率",
+        "100%",
+        PERF_CHART_HEIGHT,
+    );
 
     let metrics = [
         ("利用率", fmt_percent_int(g.util)),
@@ -443,6 +797,7 @@ fn render_gpu(
         ("温度", fmt_temp(g.temperature)),
         ("功耗", fmt_watts(g.board_power)),
         ("核心频率", fmt_mhz_f32(g.clock_mhz)),
+        ("最大频率", fmt_mhz_f32(g.clock_max_mhz)),
         ("显存频率", fmt_mhz_f32(g.memory_clock_mhz)),
         (
             "风扇转速",

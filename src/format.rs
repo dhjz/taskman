@@ -24,11 +24,77 @@ pub fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
+pub fn fmt_bytes_u128(bytes: u128) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    const TIB: f64 = GIB * 1024.0;
+    const PIB: f64 = TIB * 1024.0;
+    let b = bytes as f64;
+    if b >= PIB {
+        format!("{:.2} PB", b / PIB)
+    } else if b >= TIB {
+        format!("{:.2} TB", b / TIB)
+    } else if b >= GIB {
+        format!("{:.1} GB", b / GIB)
+    } else if b >= MIB {
+        if b >= 100.0 * MIB {
+            format!("{:.0} MB", b / MIB)
+        } else {
+            format!("{:.1} MB", b / MIB)
+        }
+    } else if b >= KIB {
+        format!("{:.0} KB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn fmt_count(value: u128) -> String {
+    let s = value.to_string();
+    let len = s.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 pub fn fmt_rate(bytes_per_sec: u64) -> String {
     if bytes_per_sec == 0 {
         return "0".into();
     }
     format!("{}/s", fmt_bytes(bytes_per_sec))
+}
+
+/// Compact transfer rate without the `B` suffix (e.g. `123K/s`, `4.2M/s`).
+pub fn fmt_rate_short(bytes_per_sec: u64) -> String {
+    if bytes_per_sec == 0 {
+        return "0".into();
+    }
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    const TIB: f64 = GIB * 1024.0;
+    let b = bytes_per_sec as f64;
+    if b >= TIB {
+        format!("{:.2}T/s", b / TIB)
+    } else if b >= GIB {
+        format!("{:.1}G/s", b / GIB)
+    } else if b >= MIB {
+        if b >= 100.0 * MIB {
+            format!("{:.0}M/s", b / MIB)
+        } else {
+            format!("{:.1}M/s", b / MIB)
+        }
+    } else if b >= KIB {
+        format!("{:.0}K/s", b / KIB)
+    } else {
+        format!("{bytes_per_sec}B/s")
+    }
 }
 
 pub fn fmt_rate_opt(bytes_per_sec: Option<u64>) -> String {

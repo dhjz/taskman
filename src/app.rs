@@ -56,6 +56,10 @@ pub struct TaskManApp {
 
     // Performance tab UI state
     pub perf_device: PerfDevice,
+    pub disk_smart: HashMap<u32, argus_core::hardware::disk_details::DiskDetails>,
+    pub disk_smart_busy: HashSet<u32>,
+    disk_smart_rx: Option<mpsc::Receiver<(u32, argus_core::hardware::disk_details::DiskDetails)>>,
+    disk_smart_tx: Option<mpsc::Sender<(u32, argus_core::hardware::disk_details::DiskDetails)>>,
 
     // Startup tab state
     pub startup_items: Vec<StartupItem>,
@@ -180,6 +184,10 @@ impl TaskManApp {
             cached_rows_grouped: true,
             rows_dirty: true,
             perf_device: PerfDevice::Cpu,
+            disk_smart: HashMap::new(),
+            disk_smart_busy: HashSet::new(),
+            disk_smart_rx: None,
+            disk_smart_tx: None,
             startup_items: Vec::new(),
             startup_loaded: false,
             startup_busy: false,
@@ -342,6 +350,37 @@ impl TaskManApp {
                 .then_with(|| b.cpu.total_cmp(&a.cpu))
         });
         members
+    }
+
+    pub fn request_disk_smart(&mut self, index: u32, force: bool) {
+        if self.disk_smart_busy.contains(&index) {
+            return;
+        }
+        if !force && self.disk_smart.contains_key(&index) {
+            return;
+        }
+        if self.disk_smart_tx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            self.disk_smart_tx = Some(tx);
+            self.disk_smart_rx = Some(rx);
+        }
+        let Some(tx) = self.disk_smart_tx.clone() else {
+            return;
+        };
+        let elevated = self.elevated;
+        let waker = self.ui_waker.clone();
+        self.disk_smart_busy.insert(index);
+        std::thread::spawn(move || {
+            let details = if elevated {
+                argus_core::hardware::disk_details::query_privileged(index)
+            } else {
+                argus_core::hardware::disk_details::query(index)
+            };
+            let _ = tx.send((index, details));
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
     }
 
     pub fn refresh_startup(&mut self, waker: cpui::Waker) {
@@ -1084,6 +1123,14 @@ impl App for TaskManApp {
             }
             if self.pid_names.is_empty() || (self.page == Page::Connections && self.conn_loaded) {
                 self.rebuild_pid_names();
+            }
+        }
+
+        // Drain disk S.M.A.R.T. query results.
+        if let Some(rx) = &self.disk_smart_rx {
+            while let Ok((index, details)) = rx.try_recv() {
+                self.disk_smart_busy.remove(&index);
+                self.disk_smart.insert(index, details);
             }
         }
 

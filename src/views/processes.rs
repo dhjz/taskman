@@ -3,7 +3,7 @@ use cpui::{Align, IconName, Sizing, TableColumn, Tone, Ui};
 use crate::app::TaskManApp;
 use crate::format::{
     disk_bus_zh, fmt_bytes, fmt_link_speed, fmt_mhz, fmt_percent, fmt_percent_int, fmt_rate,
-    fmt_temp, fmt_watts, nic_kind_zh,
+    fmt_rate_short, fmt_temp, fmt_watts, nic_kind_zh,
 };
 use crate::model::{Page, PerfDevice, ProcessDisplayRow};
 use crate::theme::Palette;
@@ -243,8 +243,8 @@ fn render_kpi_strip(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 pal.disk,
                 "磁盘",
                 disk_badge.as_deref(),
-                &fmt_rate(disk_write),
-                &format!("读: {}", fmt_rate(disk_read)),
+                &fmt_rate_short(disk_write),
+                &format!("读: {}", fmt_rate_short(disk_read)),
                 &disk_line3,
                 show_line4.then_some(disk_line4.as_str()),
             ) {
@@ -331,7 +331,7 @@ fn kpi_card(
             // Line 2: big primary metric + inline secondary short stats
             ui.row().w_fill().gap(6).items_end().children(|ui| {
                 ui.text(big_val)
-                    .text_size(22)
+                    .text_size(20)
                     .font_bold()
                     .text_color(pal.text_primary)
                     .tabular_nums(true);
