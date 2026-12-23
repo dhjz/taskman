@@ -129,6 +129,27 @@ fn render_process_detail(
             });
     }
 
+    ui.row().w_fill().gap(6).children(|ui| {
+        if ui.button("结束任务").danger().small().clicked() {
+            app.request_kill(p, false);
+        }
+        if ui.button("结束树").ghost().small().clicked() {
+            app.request_kill(p, true);
+        }
+        if ui
+            .button(if p.efficiency {
+                "退出效率"
+            } else {
+                "效率模式"
+            })
+            .ghost()
+            .small()
+            .clicked()
+        {
+            app.set_efficiency(p, !p.efficiency);
+        }
+    });
+
     // If a grouped app row is selected, show live child processes with real-time CPU & Memory.
     let group_members = app.selected_group_members();
     if group_members.len() > 1
@@ -236,29 +257,6 @@ fn render_process_detail(
             app.selected_pid = Some(cpid);
         }
     }
-
-    ui.row().w_fill().gap(6).children(|ui| {
-        if ui.button("结束任务").danger().small().clicked() {
-            app.request_kill(p, false);
-        }
-        if ui.button("结束树").ghost().small().clicked() {
-            app.request_kill(p, true);
-        }
-        if ui
-            .button(if p.efficiency {
-                "退出效率"
-            } else {
-                "效率模式"
-            })
-            .ghost()
-            .small()
-            .clicked()
-        {
-            app.set_efficiency(p, !p.efficiency);
-        }
-    });
-
-    ui.row().w_fill().h(1).bg(pal.divider);
 
     info_card(ui, pal, "实时资源", |ui| {
         kv(ui, pal, "CPU", &fmt_percent(p.cpu));
