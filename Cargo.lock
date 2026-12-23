@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "TaskMan"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "argus-core",
  "argus-view-logic",

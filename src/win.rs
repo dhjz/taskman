@@ -724,21 +724,22 @@ pub fn set_taskmgr_replaced(enable: bool) -> Result<bool, String> {
     }
 }
 
-/// Applies native Windows 11 DWM rounded corners (DWMWCP_ROUND) to the main borderless window.
-pub fn apply_main_window_corners() {
-    use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
-    };
+fn find_main_window() -> Option<HWND> {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     };
 
+    struct FindCtx {
+        pid: u32,
+        hwnd: HWND,
+    }
+
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
-        let target_pid = lparam as u32;
+        let ctx = unsafe { &mut *(lparam as *mut FindCtx) };
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-        if pid != target_pid {
+        if pid != ctx.pid {
             return 1;
         }
         let len = unsafe { GetWindowTextLengthW(hwnd) };
@@ -752,22 +753,41 @@ pub fn apply_main_window_corners() {
         }
         let title = String::from_utf16_lossy(&buf[..copied as usize]);
         if title == "TaskMan" {
-            let pref: u32 = DWMWCP_ROUND as u32;
-            let _ = unsafe {
-                DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-                    &pref as *const u32 as *const core::ffi::c_void,
-                    std::mem::size_of::<u32>() as u32,
-                )
-            };
+            ctx.hwnd = hwnd;
             return 0;
         }
         1
     }
 
-    let pid = unsafe { GetCurrentProcessId() };
+    let mut ctx = FindCtx {
+        pid: unsafe { GetCurrentProcessId() },
+        hwnd: std::ptr::null_mut(),
+    };
     unsafe {
-        EnumWindows(Some(enum_proc), pid as LPARAM);
+        EnumWindows(Some(enum_proc), &mut ctx as *mut FindCtx as LPARAM);
+    }
+    if ctx.hwnd.is_null() {
+        None
+    } else {
+        Some(ctx.hwnd)
+    }
+}
+
+/// Applies native Windows 11 DWM rounded corners (DWMWCP_ROUND) to the main borderless window.
+pub fn apply_main_window_corners() {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+
+    if let Some(hwnd) = find_main_window() {
+        let pref: u32 = DWMWCP_ROUND as u32;
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &pref as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
     }
 }

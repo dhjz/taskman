@@ -1167,6 +1167,20 @@ impl App for TaskManApp {
             ui.open_dialog(key);
         }
 
+        // Handle files/folders dropped onto the main window via CPUI's native OLE drop target.
+        let dropped = ui.dropped_files();
+        if !dropped.is_empty() {
+            let total = dropped.len();
+            let path = dropped[0].to_string_lossy().into_owned();
+            let waker = ui.waker();
+            self.file_lock.path_input = path;
+            ui.open_dialog("file_lock");
+            if total > 1 {
+                self.toast(format!("已拖入 {total} 项，仅检测第一项"), Tone::Neutral);
+            }
+            self.start_file_lock_check(waker);
+        }
+
         // Flush queued toasts.
         let toasts = std::mem::take(&mut self.toasts);
         for (msg, tone) in toasts {

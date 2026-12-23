@@ -56,7 +56,7 @@ fn render_file_lock(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         .title("文件占用解锁 / 句柄查看器")
         .children(|ui| {
             ui.column().w_fill().gap(10).children(|ui| {
-                ui.text("选择或粘贴被占用的文件/目录路径，TaskMan 将通过 Restart Manager 查找占用进程。")
+                ui.text("选择、粘贴或直接拖入被占用的文件/目录路径，TaskMan 将通过 Restart Manager 查找占用进程。")
                     .text_size(12)
                     .text_color(pal.text_secondary);
 
