@@ -1,5 +1,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+const PUBLIC_IP_URLS: &[&str] = &[
+    "https://ifconfig.me/ip",
+    "https://ipv4.icanhazip.com",
+    "https://httpbin.org/ip",
+    "https://ip.3322.net/",
+    "https://ip.sb/ip",
+];
 
 use argus_core::connections::Connection;
 use argus_core::filelock::{self, LockReport};
@@ -100,6 +112,15 @@ pub struct TaskManApp {
     pub file_lock_rx: Option<mpsc::Receiver<Result<LockReport, String>>>,
     pub pending_kill: Option<PendingKill>,
     pub open_dialog_queue: Option<&'static str>,
+
+    // Device IP display (sidebar)
+    pub public_ip: Option<String>,
+    pub public_ip_loading: bool,
+    public_ip_started: bool,
+    public_ip_gen: u64,
+    public_ip_cancel: Option<Arc<AtomicBool>>,
+    public_ip_rx: Option<mpsc::Receiver<(u64, Option<String>)>>,
+    pub lan_ips: Vec<String>,
 
     // Software updater state
     pub update_stage: Option<UpdateStage>,
@@ -224,6 +245,13 @@ impl TaskManApp {
             file_lock_rx: None,
             pending_kill: None,
             open_dialog_queue: None,
+            public_ip: None,
+            public_ip_loading: false,
+            public_ip_started: false,
+            public_ip_gen: 0,
+            public_ip_cancel: None,
+            public_ip_rx: None,
+            lan_ips: Vec::new(),
             update_stage: None,
             update_rx: None,
             toasts: Vec::new(),
@@ -300,6 +328,75 @@ impl TaskManApp {
         }
         if self.icon_cache.len() >= 256 {
             self.icon_cache.clear();
+        }
+    }
+
+    fn trim_hidden_caches(&mut self) {
+        self.icon_cache.clear();
+        self.icon_cache.shrink_to_fit();
+        self.snapshot = None;
+        self.cached_proc_rows.clear();
+        self.cached_proc_rows.shrink_to_fit();
+        self.cached_app_keys = None;
+        self.rows_dirty = true;
+        self.disk_smart.clear();
+        self.disk_smart.shrink_to_fit();
+        self.startup_items.clear();
+        self.startup_items.shrink_to_fit();
+        self.startup_loaded = false;
+        self.connections.clear();
+        self.connections.shrink_to_fit();
+        self.conn_loaded = false;
+        self.pid_names.clear();
+        self.pid_names.shrink_to_fit();
+    }
+
+    pub fn refresh_public_ip(&mut self, waker: cpui::Waker) {
+        if let Some(prev) = self.public_ip_cancel.take() {
+            prev.store(true, Ordering::Release);
+        }
+        self.public_ip_started = true;
+        self.public_ip_loading = true;
+        self.public_ip_gen = self.public_ip_gen.wrapping_add(1);
+        let req_gen = self.public_ip_gen;
+
+        let (tx, rx) = mpsc::channel();
+        self.public_ip_rx = Some(rx);
+
+        let done = Arc::new(AtomicBool::new(false));
+        self.public_ip_cancel = Some(done.clone());
+        let remaining = Arc::new(AtomicUsize::new(PUBLIC_IP_URLS.len()));
+
+        for &url in PUBLIC_IP_URLS {
+            let tx = tx.clone();
+            let done = done.clone();
+            let remaining = remaining.clone();
+            let waker = waker.clone();
+            std::thread::spawn(move || {
+                let found = if done.load(Ordering::Acquire) {
+                    None
+                } else {
+                    fetch_public_ip_from(url, &done)
+                };
+                if let Some(ip) = found {
+                    if done
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        let _ = tx.send((req_gen, Some(ip)));
+                        waker.wake();
+                    }
+                    return;
+                }
+                if remaining.fetch_sub(1, Ordering::AcqRel) == 1
+                    && done
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    let _ = tx.send((req_gen, None));
+                    waker.wake();
+                }
+            });
         }
     }
 
@@ -1155,6 +1252,88 @@ impl TaskManApp {
     }
 }
 
+fn extract_lan_ips(snap: &Snapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for virtual_pass in [false, true] {
+        for nic in &snap.hardware.nics {
+            let is_virtual = nic.info.kind == "virtual";
+            if is_virtual != virtual_pass {
+                continue;
+            }
+            for ip in &nic.info.ipv4 {
+                let s = ip.trim();
+                if s.is_empty() || s.starts_with("127.") || s.starts_with("169.254.") {
+                    continue;
+                }
+                if !out.iter().any(|existing| existing == s) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn fetch_public_ip_from(url: &str, done: &AtomicBool) -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(4)))
+        .timeout_global(Some(Duration::from_secs(6)))
+        .user_agent(format!("TaskMan/{}", env!("CARGO_PKG_VERSION")))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+        .build()
+        .into();
+
+    if done.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut resp = agent.get(url).call().ok()?;
+    if done.load(Ordering::Acquire) {
+        return None;
+    }
+
+    let mut reader = resp.body_mut().as_reader();
+    let mut buf = Vec::with_capacity(256);
+    let mut chunk = [0u8; 256];
+    while buf.len() < 4096 {
+        if done.load(Ordering::Acquire) {
+            return None;
+        }
+        let n = reader.read(&mut chunk).ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(ip) = extract_ipv4(&String::from_utf8_lossy(&buf)) {
+            return Some(ip);
+        }
+    }
+    extract_ipv4(&String::from_utf8_lossy(&buf))
+}
+
+fn extract_ipv4(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+            i += 1;
+        }
+        let candidate = text[start..i].trim_matches('.');
+        if candidate.parse::<Ipv4Addr>().is_ok() {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
 impl App for TaskManApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         // Apply pending appearance change cleanly inside ui().
@@ -1229,6 +1408,12 @@ impl App for TaskManApp {
             && let Some(s) = sampler.take_latest()
         {
             self.history.record(&s);
+            let next_lan_ips = extract_lan_ips(&s);
+            if next_lan_ips != self.lan_ips {
+                self.lan_ips = next_lan_ips;
+                #[cfg(windows)]
+                win::set_tray_lan_ips(&self.lan_ips);
+            }
             self.snapshot = Some(s);
             self.rows_dirty = true;
             if self.icon_cache.len() >= 180 {
@@ -1242,6 +1427,35 @@ impl App for TaskManApp {
             }
             if self.pid_names.is_empty() || (self.page == Page::Connections && self.conn_loaded) {
                 self.rebuild_pid_names();
+            }
+        }
+
+        // Release caches and trim working set 30s after the main window hides.
+        if self
+            .sampler
+            .as_ref()
+            .is_some_and(|s| s.take_trim_requested())
+        {
+            self.trim_hidden_caches();
+            #[cfg(windows)]
+            win::trim_memory();
+        }
+
+        // Kick off initial public IP lookup once the window is visible.
+        if !self.public_ip_started && !self.hide_requested && app.is_window_visible(Window::MAIN) {
+            self.refresh_public_ip(app.waker());
+        }
+
+        // Drain public IP race result.
+        if let Some(rx) = &self.public_ip_rx {
+            while let Ok((req_gen, res)) = rx.try_recv() {
+                if req_gen == self.public_ip_gen {
+                    self.public_ip_loading = false;
+                    self.public_ip = res;
+                    self.public_ip_cancel = None;
+                    self.public_ip_rx = None;
+                    break;
+                }
             }
         }
 
@@ -1285,8 +1499,6 @@ impl App for TaskManApp {
             if let Some(s) = &self.sampler {
                 s.set_hidden(true);
             }
-            #[cfg(windows)]
-            win::trim_memory();
         }
 
         // Quit requested by elevated relaunch.
@@ -1317,6 +1529,11 @@ impl App for TaskManApp {
                             s.set_hidden(false);
                             s.refresh_now();
                         }
+                        if self.page == Page::Startup && !self.startup_loaded {
+                            self.refresh_startup(app.waker());
+                        } else if self.page == Page::Connections && !self.conn_loaded {
+                            self.refresh_connections();
+                        }
                         app.focus_window(Window::MAIN);
                     }
                     TrayEvent::Toggle => {
@@ -1327,11 +1544,15 @@ impl App for TaskManApp {
                             if let Some(s) = &self.sampler {
                                 s.set_hidden(true);
                             }
-                            win::trim_memory();
                         } else {
                             if let Some(s) = &self.sampler {
                                 s.set_hidden(false);
                                 s.refresh_now();
+                            }
+                            if self.page == Page::Startup && !self.startup_loaded {
+                                self.refresh_startup(app.waker());
+                            } else if self.page == Page::Connections && !self.conn_loaded {
+                                self.refresh_connections();
                             }
                             app.focus_window(Window::MAIN);
                         }

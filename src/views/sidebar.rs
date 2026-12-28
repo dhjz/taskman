@@ -105,43 +105,82 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 );
             });
 
-            // System section
-            ui.column().w_fill().gap(4).children(|ui| {
-                ui.text("系统")
-                    .mx(10)
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(pal.text_tertiary);
+            // System section (scrollable so short windows stay clean)
+            ui.scroll()
+                .w_fill()
+                .h_fill()
+                .min_h(0)
+                .gap(1)
+                .children(|ui| {
+                    ui.text("系统")
+                        .mx(10)
+                        .mb(2)
+                        .text_size(11)
+                        .font_bold()
+                        .text_color(pal.text_tertiary);
 
-                let (_, resp) = ui
-                    .row()
-                    .w_fill()
-                    .px(10)
-                    .py(7)
-                    .gap(8)
-                    .rounded(8)
-                    .items_center()
-                    .hover(|s| s.bg(pal.subtle_bg))
-                    .children_with_response(|ui| {
-                        ui.icon(IconName::ShieldCheck)
-                            .size(15)
-                            .text_color(pal.text_secondary);
-                        ui.text("系统服务")
-                            .text_size(13)
-                            .text_color(pal.text_secondary);
-                        ui.spacer();
-                        ui.icon(IconName::ExternalLink)
-                            .size(12)
-                            .text_color(pal.text_tertiary);
-                    });
-                if resp.clicked() {
-                    #[cfg(windows)]
-                    crate::win::open_services_msc();
-                    app.toast("已启动系统服务管理器 (services.msc)", Tone::Neutral);
-                }
-            });
-
-            ui.spacer();
+                    system_tool_item(app, ui, pal, IconName::ShieldCheck, "系统服务", "services.msc", None);
+                    system_tool_item(app, ui, pal, IconName::Modules, "控制面板", "control.exe", None);
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::Wifi,
+                        "网络共享中心",
+                        "control.exe",
+                        Some("/name Microsoft.NetworkAndSharingCenter"),
+                    );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::FileKey,
+                        "环境变量",
+                        "SystemPropertiesAdvanced.exe",
+                        None,
+                    );
+                    system_tool_item(app, ui, pal, IconName::ListTree, "注册表", "regedit.exe", None);
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::LockKeyhole,
+                        "本地组策略",
+                        "gpedit.msc",
+                        None,
+                    );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::Package,
+                        "程序和功能",
+                        "control.exe",
+                        Some("appwiz.cpl"),
+                    );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::Wrench,
+                        "设备管理器",
+                        "devmgmt.msc",
+                        None,
+                    );
+                    let hosts_path = format!(
+                        r"{}\System32\drivers\etc\hosts",
+                        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+                    );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::FileText,
+                        "Hosts 文件",
+                        "notepad.exe",
+                        Some(&hosts_path),
+                    );
+                });
 
             ui.row().w_fill().h(1).bg(pal.divider);
 
@@ -359,5 +398,44 @@ fn nav_item(
         } else if target == Page::Connections && !app.conn_loaded {
             app.refresh_connections();
         }
+    }
+}
+
+fn system_tool_item(
+    app: &mut TaskManApp,
+    ui: &mut Ui<'_>,
+    pal: Palette,
+    icon: IconName,
+    label: &str,
+    cmd: &str,
+    params: Option<&str>,
+) {
+    let (_, resp) = ui
+        .row()
+        .w_fill()
+        .px(10)
+        .py(5)
+        .gap(8)
+        .rounded(8)
+        .items_center()
+        .hover(|s| s.bg(pal.subtle_bg))
+        .children_with_response(|ui| {
+            ui.icon(icon).size(14).text_color(pal.text_secondary);
+            ui.text(label)
+                .text_size(13)
+                .text_color(pal.text_secondary);
+            ui.spacer();
+            ui.icon(IconName::ExternalLink)
+                .size(11)
+                .text_color(pal.text_tertiary);
+        });
+    if resp.clicked() {
+        #[cfg(windows)]
+        match crate::win::open_system_tool(cmd, params) {
+            Ok(()) => app.toast(format!("已启动{label} ({cmd})"), Tone::Neutral),
+            Err(e) => app.toast(e, Tone::Warning),
+        }
+        #[cfg(not(windows))]
+        let _ = (cmd, params);
     }
 }

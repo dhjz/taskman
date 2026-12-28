@@ -1,26 +1,20 @@
 use cpui::{IconName, Tone, Ui};
 
 use crate::app::TaskManApp;
-use crate::format::{fmt_percent_int, fmt_uptime};
+use crate::format::fmt_uptime;
 use crate::model::Page;
 use crate::theme::Palette;
 
 pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    let waker = ui.waker();
+    let (win_w, _) = ui.window_size();
+    let wide = win_w >= 960.0;
+    let search_w = if wide { 240 } else { 160 };
+
     let (title, subtitle) = match app.page {
         Page::Processes => {
             let sub = if let Some(snap) = &app.snapshot {
-                let s = &snap.system;
-                let mem_pct = if s.mem_total > 0 {
-                    s.mem_used as f32 / s.mem_total as f32 * 100.0
-                } else {
-                    0.0
-                };
-                format!(
-                    "{} 个进程 · CPU {} · 内存 {}",
-                    s.process_count,
-                    fmt_percent_int(s.cpu),
-                    fmt_percent_int(mem_pct)
-                )
+                format!("{} 个进程", snap.system.process_count)
             } else {
                 "正在采集系统数据...".to_string()
             };
@@ -69,16 +63,105 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
         .bg(pal.canvas_bg)
         .drag_window()
         .children(|ui| {
-            // Left: Page title + live telemetry subtitle
-            ui.column().gap(2).children(|ui| {
+            // Left: Page title + live telemetry subtitle & inline device IPs
+            ui.column().min_w(0).gap(2).children(|ui| {
                 ui.text(title)
                     .text_size(22)
                     .font_bold()
-                    .text_color(pal.text_primary);
-                ui.text(subtitle)
-                    .text_size(12)
-                    .text_color(pal.text_tertiary)
-                    .tabular_nums(true);
+                    .text_color(pal.text_primary)
+                    .truncate();
+                ui.row().min_w(0).gap(6).items_center().children(|ui| {
+                    ui.text(subtitle)
+                        .text_size(12)
+                        .text_color(pal.text_tertiary)
+                        .tabular_nums(true)
+                        .truncate();
+
+                    if app.page == Page::Processes {
+                        ui.column().w(1).h(11).bg(pal.divider);
+
+                        let pub_label = if app.public_ip_loading {
+                            "获取中..."
+                        } else {
+                            app.public_ip.as_deref().unwrap_or("获取失败")
+                        };
+                        let pub_copyable = !app.public_ip_loading && app.public_ip.is_some();
+                        ip_chip(
+                            ui,
+                            pal,
+                            IconName::Globe,
+                            pub_label,
+                            pub_copyable,
+                            "公网 IP · 点击复制",
+                        );
+
+                        let (_, refresh_resp) = ui
+                            .row()
+                            .p(2)
+                            .rounded(4)
+                            .items_center()
+                            .hover(|s| s.bg(pal.subtle_bg))
+                            .children_with_response(|ui| {
+                                ui.icon(IconName::Refresh)
+                                    .size(11)
+                                    .text_color(if app.public_ip_loading {
+                                        pal.accent_text
+                                    } else {
+                                        pal.text_tertiary
+                                    })
+                                    .tooltip("刷新公网 IP");
+                            });
+                        if refresh_resp.clicked() {
+                            app.refresh_public_ip(waker.clone());
+                        }
+
+                        let (inline_lan, more_lan): (Option<&String>, &[String]) = if wide {
+                            (app.lan_ips.first(), app.lan_ips.get(1..).unwrap_or(&[]))
+                        } else {
+                            (None, app.lan_ips.as_slice())
+                        };
+
+                        if let Some(ip) = inline_lan {
+                            ip_chip(
+                                ui,
+                                pal,
+                                IconName::Wifi,
+                                ip,
+                                true,
+                                "局域网 IP · 点击复制",
+                            );
+                        }
+
+                        if !more_lan.is_empty() {
+                            let tip = format!("更多局域网 IP ({})", more_lan.len());
+                            let (_, more_resp) = ui
+                                .row()
+                                .px(3)
+                                .py(2)
+                                .rounded(4)
+                                .items_center()
+                                .hover(|s| s.bg(pal.subtle_bg))
+                                .children_with_response(|ui| {
+                                    ui.icon(IconName::ChevronDown)
+                                        .size(11)
+                                        .text_color(pal.text_tertiary)
+                                        .tooltip(tip);
+                                });
+                            let mut copied: Option<String> = None;
+                            ui.dropdown_menu(&more_resp).children(|ui| {
+                                for ip in more_lan {
+                                    if ui.menu_item(ip).icon(IconName::Wifi).clicked() {
+                                        copied = Some(ip.clone());
+                                    }
+                                }
+                            });
+                            if let Some(ip) = copied {
+                                ui.copy_text(&ip);
+                                ui.toast(format!("已复制：{ip}")).tone(Tone::Success);
+                            }
+                        }
+                    }
+                });
             });
 
             ui.spacer();
@@ -93,7 +176,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     Page::Connections => "搜索地址、端口、PID 或进程...",
                     _ => "搜索...",
                 };
-                ui.row().w(240).gap(4).items_center().children(|ui| {
+                ui.row().w(search_w).gap(4).items_center().children(|ui| {
                     ui.text_input(&mut app.search)
                         .placeholder(placeholder)
                         .w_fill();
@@ -209,4 +292,48 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 }
             });
         });
+}
+
+fn ip_chip(
+    ui: &mut Ui<'_>,
+    pal: Palette,
+    icon: IconName,
+    text: &str,
+    copyable: bool,
+    tooltip: &str,
+) {
+    let (_, resp) = ui
+        .row()
+        .px(5)
+        .py(1)
+        .gap(4)
+        .rounded(4)
+        .items_center()
+        .hover(|s| {
+            if copyable {
+                s.bg(pal.subtle_bg)
+            } else {
+                s
+            }
+        })
+        .children_with_response(|ui| {
+            ui.icon(icon).size(11).text_color(pal.text_tertiary);
+            let label = ui
+                .text(text)
+                .text_size(11)
+                .text_color(if copyable {
+                    pal.text_secondary
+                } else {
+                    pal.text_tertiary
+                })
+                .tabular_nums(true)
+                .truncate();
+            if copyable {
+                label.tooltip(tooltip);
+            }
+        });
+    if copyable && resp.clicked() {
+        ui.copy_text(text);
+        ui.toast(format!("已复制：{text}")).tone(Tone::Success);
+    }
 }

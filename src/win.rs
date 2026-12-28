@@ -2,10 +2,16 @@ use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT,
+    POINT, WPARAM,
+};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Memory::GetProcessHeap;
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GetProcessHeap, GlobalAlloc, GlobalLock, GlobalUnlock,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyExW,
     RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -61,6 +67,42 @@ enum HotkeyCmd {
 static TRAY_TX: OnceLock<Sender<TrayEvent>> = OnceLock::new();
 static WAKE_FN: OnceLock<cpui::Waker> = OnceLock::new();
 static HOTKEY_CMD: OnceLock<std::sync::Mutex<Option<HotkeyCmd>>> = OnceLock::new();
+static TRAY_LAN_IPS: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+
+const CF_UNICODETEXT: u32 = 13;
+
+pub fn set_tray_lan_ips(ips: &[String]) {
+    let lock = TRAY_LAN_IPS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Ok(mut guard) = lock.lock() {
+        guard.clear();
+        guard.extend(ips.iter().take(3).cloned());
+    }
+}
+
+fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
+    let wide = wide_z(text);
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if !hmem.is_null() {
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem);
+                if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+                    GlobalFree(hmem);
+                }
+            } else {
+                GlobalFree(hmem);
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
 
 pub struct TrayHandle {
     hwnd: usize,
@@ -297,6 +339,17 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         append(4, "以管理员身份重启", MF_STRING);
     }
     append(7, "检查更新", MF_STRING);
+    let lan_ips: Vec<String> = TRAY_LAN_IPS
+        .get()
+        .and_then(|m| m.lock().ok())
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if !lan_ips.is_empty() {
+        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
+        for (i, ip) in lan_ips.iter().enumerate() {
+            append(100 + i as u32, ip, MF_STRING);
+        }
+    }
     unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
     append(
         0,
@@ -324,6 +377,13 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     };
     unsafe { DestroyMenu(menu) };
 
+    if picked >= 100 {
+        if let Some(ip) = lan_ips.get((picked - 100) as usize) {
+            copy_text_to_clipboard(hwnd, ip);
+        }
+        return;
+    }
+
     match picked {
         1 => emit(TrayEvent::Toggle),
         2 => open_services_msc(),
@@ -345,17 +405,29 @@ pub fn trim_memory() {
 
 /// Opens Windows built-in Services MMC snap-in (`services.msc`).
 pub fn open_services_msc() {
+    let _ = open_system_tool("services.msc", None);
+}
+
+/// Launches a Windows shell item / snap-in (e.g. `services.msc`, `control.exe`, `regedit.exe`).
+pub fn open_system_tool(file: &str, params: Option<&str>) -> Result<(), String> {
     let op = wide_z("open");
-    let file = wide_z("services.msc");
-    unsafe {
+    let file_w = wide_z(file);
+    let params_w = params.map(wide_z);
+    let params_ptr = params_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    let ret = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             op.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
+            file_w.as_ptr(),
+            params_ptr,
             std::ptr::null(),
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    if (ret as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("无法启动 {file}（错误码 {}）", ret as isize))
     }
 }
 

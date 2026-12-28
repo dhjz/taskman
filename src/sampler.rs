@@ -73,6 +73,7 @@ pub struct SampleControl {
     pub interval_ms: AtomicU64,
     pub paused: AtomicBool,
     pub hidden: AtomicBool,
+    pub trim_requested: AtomicBool,
     pub stop: AtomicBool,
 }
 
@@ -82,6 +83,7 @@ impl SampleControl {
             interval_ms: AtomicU64::new(interval_ms.clamp(250, 10_000)),
             paused: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
+            trim_requested: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         }
     }
@@ -90,7 +92,7 @@ impl SampleControl {
 pub struct SamplerHandle {
     pub ctrl: Arc<SampleControl>,
     pub meta: Arc<MetaStore>,
-    kick_tx: mpsc::Sender<()>,
+    kick_tx: mpsc::Sender<bool>,
     /// Bounded 1-slot buffer keeping only the newest snapshot (O(1) memory).
     latest: Arc<Mutex<Option<Arc<Snapshot>>>>,
     _thread: Option<std::thread::JoinHandle<()>>,
@@ -100,7 +102,7 @@ impl SamplerHandle {
     pub fn spawn(interval_ms: u64, waker: cpui::Waker) -> Self {
         let ctrl = Arc::new(SampleControl::new(interval_ms));
         let meta = MetaStore::new();
-        let (kick_tx, kick_rx) = mpsc::channel::<()>();
+        let (kick_tx, kick_rx) = mpsc::channel::<bool>();
         let latest: Arc<Mutex<Option<Arc<Snapshot>>>> = Arc::new(Mutex::new(None));
 
         let ctrl_t = ctrl.clone();
@@ -125,6 +127,7 @@ impl SamplerHandle {
                 let mut prev_disk: Option<(std::collections::HashMap<(u32, i64), (u64, u64)>, Instant)> =
                     None;
                 let mut last_sweep = Instant::now();
+                let mut hidden_trimmed = false;
 
                 // Prime and send first snapshot promptly.
                 let mut first = collector.sample();
@@ -136,32 +139,67 @@ impl SamplerHandle {
 
                 while !ctrl_t.stop.load(Ordering::Relaxed) {
                     let is_hidden = ctrl_t.hidden.load(Ordering::Relaxed);
-                    let is_paused = ctrl_t.paused.load(Ordering::Relaxed);
-                    let wait = if is_hidden || is_paused {
-                        Duration::from_secs(5)
+                    let refresh_requested = if is_hidden {
+                        if !hidden_trimmed {
+                            match kick_rx.recv_timeout(Duration::from_secs(30)) {
+                                Ok(refresh) => refresh,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    if ctrl_t.stop.load(Ordering::Relaxed) {
+                                        break;
+                                    }
+                                    if ctrl_t.hidden.load(Ordering::Relaxed) {
+                                        hidden_trimmed = true;
+                                        prev_disk = None;
+                                        if let Ok(mut slot) = latest_t.lock() {
+                                            *slot = None;
+                                        }
+                                        argus_core::services::sweep_caches();
+                                        ctrl_t.trim_requested.store(true, Ordering::Release);
+                                        waker.wake();
+                                    }
+                                    continue;
+                                }
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        } else {
+                            // After 30s hidden trim, block without polling so working set stays low.
+                            match kick_rx.recv() {
+                                Ok(refresh) => refresh,
+                                Err(_) => break,
+                            }
+                        }
                     } else {
-                        Duration::from_millis(ctrl_t.interval_ms.load(Ordering::Relaxed).clamp(250, 10_000))
-                    };
-
-                    let kicked = match kick_rx.recv_timeout(wait) {
-                        Ok(()) => true,
-                        Err(mpsc::RecvTimeoutError::Timeout) => false,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        hidden_trimmed = false;
+                        let is_paused = ctrl_t.paused.load(Ordering::Relaxed);
+                        let wait = if is_paused {
+                            Duration::from_secs(5)
+                        } else {
+                            Duration::from_millis(
+                                ctrl_t.interval_ms.load(Ordering::Relaxed).clamp(250, 10_000),
+                            )
+                        };
+                        match kick_rx.recv_timeout(wait) {
+                            Ok(refresh) => refresh,
+                            Err(mpsc::RecvTimeoutError::Timeout) => false,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
                     };
 
                     if ctrl_t.stop.load(Ordering::Relaxed) {
                         break;
                     }
                     // Periodically sweep unused argus-core caches to keep memory flat over long runs.
-                    if last_sweep.elapsed() >= Duration::from_secs(60) {
+                    if !ctrl_t.hidden.load(Ordering::Relaxed)
+                        && last_sweep.elapsed() >= Duration::from_secs(60)
+                    {
                         last_sweep = Instant::now();
                         argus_core::services::sweep_caches();
                     }
-                    // When hidden in tray and not explicitly kicked, skip collection and UI work.
-                    if ctrl_t.hidden.load(Ordering::Relaxed) && !kicked {
+                    // When hidden or paused and not explicitly refreshed, skip collection.
+                    if ctrl_t.hidden.load(Ordering::Relaxed) && !refresh_requested {
                         continue;
                     }
-                    if ctrl_t.paused.load(Ordering::Relaxed) && !kicked {
+                    if ctrl_t.paused.load(Ordering::Relaxed) && !refresh_requested {
                         continue;
                     }
 
@@ -193,11 +231,21 @@ impl SamplerHandle {
     }
 
     pub fn set_hidden(&self, hidden: bool) {
-        self.ctrl.hidden.store(hidden, Ordering::Relaxed);
+        let prev = self.ctrl.hidden.swap(hidden, Ordering::Relaxed);
+        if !hidden {
+            self.ctrl.trim_requested.store(false, Ordering::Relaxed);
+        }
+        if prev != hidden {
+            let _ = self.kick_tx.send(false);
+        }
+    }
+
+    pub fn take_trim_requested(&self) -> bool {
+        self.ctrl.trim_requested.swap(false, Ordering::AcqRel)
     }
 
     pub fn refresh_now(&self) {
-        let _ = self.kick_tx.send(());
+        let _ = self.kick_tx.send(true);
     }
 
     /// Takes the newest snapshot if one has arrived (O(1), never piles up).
@@ -207,7 +255,7 @@ impl SamplerHandle {
 
     pub fn stop(&self) {
         self.ctrl.stop.store(true, Ordering::Relaxed);
-        let _ = self.kick_tx.send(());
+        let _ = self.kick_tx.send(false);
     }
 }
 
