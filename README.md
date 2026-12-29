@@ -33,6 +33,24 @@
   - 支持自定义全局唤醒快捷键（如 `Ctrl+Alt+T`、`Ctrl+Shift+F9`），一键切换显示 / 隐藏主窗口。
 - **外观与刷新控制**：支持跟随系统 / 浅色 / 深色主题切换（零动画瞬时响应），支持 `0.5s` / `1s` / `2s` / `5s` 刷新频率切换与状态栏一键暂停/提权重启。
 
+## 左侧「系统」快捷入口
+
+左侧栏「系统」分组通过 `ShellExecuteW` 调用 Windows 自带的系统工具、控制面板项（`.cpl`）与 MMC 管理单元（`.msc`），以下均可在 `cmd` / `.bat` 或 `Win+R` 中直接运行：
+
+| 入口 | `cmd` / `.bat` 命令 | 说明 |
+| :--- | :--- | :--- |
+| 系统服务 | `start "" services.msc` | MMC 管理单元 |
+| 控制面板 | `start "" control.exe` | 控制面板主页 |
+| 网络共享中心 | `start "" control.exe /name Microsoft.NetworkAndSharingCenter` | 控制面板项 |
+| 环境变量 | `start "" SystemPropertiesAdvanced.exe` | 高级系统属性 |
+| 注册表 | `start "" regedit.exe` | 注册表编辑器 |
+| 本地组策略 | `start "" gpedit.msc` | 仅专业版 / 企业版默认自带 |
+| 程序和功能 | `start "" control.exe appwiz.cpl` | 控制面板项（也可直接运行 `appwiz.cpl`） |
+| 设备管理器 | `start "" devmgmt.msc` | MMC 管理单元 |
+| 声音设置 | `start "" control.exe mmsys.cpl` | 经典声音控制面板（也可直接运行 `mmsys.cpl`） |
+| 电源选项 | `start "" control.exe powercfg.cpl` | 控制面板项（也可直接运行 `powercfg.cpl`） |
+| Hosts 文件 | `start "" notepad.exe "%SystemRoot%\System32\drivers\etc\hosts"` | 保存修改需管理员权限 |
+
 ## 配置与数据
 
 TaskMan 采用便携设计，运行时偏好自动保存在程序同目录的 `data/config.json` 中，无需手动修改：
