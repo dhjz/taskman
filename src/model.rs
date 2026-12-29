@@ -12,6 +12,7 @@ pub enum Page {
     Startup,
     Connections,
     Settings,
+    JumpList,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

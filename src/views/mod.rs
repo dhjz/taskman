@@ -1,5 +1,6 @@
 mod connections;
 mod detail_panel;
+mod jumplist;
 mod modals;
 mod performance;
 mod processes;
@@ -40,6 +41,7 @@ pub fn render_root(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                             Page::Startup => startup::render(app, ui, pal),
                             Page::Connections => connections::render(app, ui, pal),
                             Page::Settings => settings::render(app, ui, pal),
+                            Page::JumpList => jumplist::render(app, ui, pal),
                         });
                 });
         });

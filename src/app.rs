@@ -106,6 +106,10 @@ pub struct TaskManApp {
     pub hotkey_error: Option<String>,
     pub pending_appearance: Option<ThemeMode>,
 
+    // Taskbar Jump List manager state
+    #[cfg(windows)]
+    pub jumplist: crate::jumplist::JumpListState,
+
     // Modals
     pub run_task: RunTaskState,
     pub file_lock: FileLockState,
@@ -240,6 +244,8 @@ impl TaskManApp {
             hotkey_draft,
             hotkey_error: None,
             pending_appearance: None,
+            #[cfg(windows)]
+            jumplist: crate::jumplist::JumpListState::default(),
             run_task: RunTaskState::default(),
             file_lock: FileLockState::default(),
             file_lock_rx: None,

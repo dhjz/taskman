@@ -103,6 +103,16 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     None,
                     &waker,
                 );
+                nav_item(
+                    app,
+                    ui,
+                    pal,
+                    Page::JumpList,
+                    IconName::Menu,
+                    "快捷菜单",
+                    None,
+                    &waker,
+                );
             });
 
             // System section (scrollable so short windows stay clean)
@@ -189,7 +199,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         r"{}\System32\drivers\etc\hosts",
                         std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
                     );
-                    system_tool_item(
+                    system_tool_item_ex(
                         app,
                         ui,
                         pal,
@@ -197,6 +207,7 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         "Hosts 文件",
                         "notepad.exe",
                         Some(&hosts_path),
+                        true,
                     );
                 });
 
@@ -428,6 +439,20 @@ fn system_tool_item(
     cmd: &str,
     params: Option<&str>,
 ) {
+    system_tool_item_ex(app, ui, pal, icon, label, cmd, params, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn system_tool_item_ex(
+    app: &mut TaskManApp,
+    ui: &mut Ui<'_>,
+    pal: Palette,
+    icon: IconName,
+    label: &str,
+    cmd: &str,
+    params: Option<&str>,
+    as_admin: bool,
+) {
     let (_, resp) = ui
         .row()
         .w_fill()
@@ -449,11 +474,17 @@ fn system_tool_item(
         });
     if resp.clicked() {
         #[cfg(windows)]
-        match crate::win::open_system_tool(cmd, params) {
+        let res = if as_admin && !app.elevated {
+            crate::win::open_system_tool_as_admin(cmd, params)
+        } else {
+            crate::win::open_system_tool(cmd, params)
+        };
+        #[cfg(windows)]
+        match res {
             Ok(()) => app.toast(format!("已启动{label} ({cmd})"), Tone::Neutral),
             Err(e) => app.toast(e, Tone::Warning),
         }
         #[cfg(not(windows))]
-        let _ = (cmd, params);
+        let _ = (cmd, params, as_admin);
     }
 }

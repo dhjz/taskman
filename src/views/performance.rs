@@ -170,7 +170,7 @@ fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core
         pal,
         pal.cpu,
         &data,
-        Some(&kernel),
+        Some((&kernel, pal.cpu.alpha(0.55))),
         100.0,
         "% 利用率（浅线内核态）",
         "100%",
@@ -349,23 +349,26 @@ fn render_disk(
         .get(idx)
         .map(|q| q.iter().copied().collect())
         .unwrap_or_default();
+    let max_val = disk_read
+        .iter()
+        .chain(disk_write.iter())
+        .copied()
+        .fold(1024.0 * 128.0, f32::max)
+        * 1.15;
     draw_area_chart(
         ui,
         pal,
         pal.disk,
-        &data,
-        None,
-        100.0,
-        "活动时间",
-        "100%",
+        &disk_read,
+        Some((&disk_write, pal.cpu)),
+        max_val,
+        "吞吐量（橙线读取 / 蓝线写入）",
+        &fmt_rate(max_val as u64),
         PERF_CHART_HEIGHT,
-        "活动",
-        None,
-        fmt_percent,
-        &[
-            (&disk_read, "读", fmt_chart_rate),
-            (&disk_write, "写", fmt_chart_rate),
-        ],
+        "读",
+        Some("写"),
+        fmt_chart_rate,
+        &[(&data, "活动", fmt_percent)],
     );
 
     let metrics = [
@@ -747,7 +750,7 @@ fn render_nic(
         pal,
         pal.net,
         &rx,
-        Some(&tx),
+        Some((&tx, pal.net.alpha(0.55))),
         max_val,
         "吞吐量（实线接收 / 浅线发送）",
         &fmt_rate(max_val as u64),
@@ -1016,7 +1019,7 @@ fn draw_area_chart(
     pal: Palette,
     color: Color,
     series: &[f32],
-    secondary: Option<&[f32]>,
+    secondary: Option<(&[f32], Color)>,
     max_y: f32,
     left_label: &str,
     right_label: &str,
@@ -1027,7 +1030,7 @@ fn draw_area_chart(
     extras: &[(&[f32], &str, fn(f32) -> String)],
 ) {
     let primary_owned = series.to_vec();
-    let secondary_owned = secondary.map(|s| s.to_vec());
+    let secondary_owned = secondary.map(|(s, c)| (s.to_vec(), c));
     let extras_owned: Vec<(Vec<f32>, String, fn(f32) -> String)> = extras
         .iter()
         .map(|(vals, label, f)| (vals.to_vec(), (*label).to_string(), *f))
@@ -1126,8 +1129,8 @@ fn draw_area_chart(
                 );
             };
 
-            if let Some(sec) = &secondary_owned {
-                draw_line(sec, color.alpha(0.55), false, 1.5);
+            if let Some((sec, sec_color)) = &secondary_owned {
+                draw_line(sec, *sec_color, false, 1.8);
             }
             draw_line(&primary_owned, color, true, 2.0);
 
@@ -1156,14 +1159,16 @@ fn draw_area_chart(
                         pal.text_tertiary.alpha(0.55),
                     );
 
-                    let sec_val = secondary_owned.as_ref().and_then(|sec| {
+                    let sec_val = secondary_owned.as_ref().and_then(|(sec, sec_color)| {
                         let sec_start = HISTORY_LEN.saturating_sub(sec.len());
-                        slot.checked_sub(sec_start).and_then(|si| sec.get(si).copied())
+                        slot.checked_sub(sec_start)
+                            .and_then(|si| sec.get(si).copied())
+                            .map(|v| (v, *sec_color))
                     });
-                    if let Some(sv) = sec_val {
+                    if let Some((sv, sec_color)) = sec_val {
                         let sy = pad_top + (1.0 - (sv / safe_max).clamp(0.0, 1.0)) * plot_h;
                         p.rounded(Rect::new(hx - 3.0, sy - 3.0, 6.0, 6.0), 3.0, pal.card_bg);
-                        p.circle((hx, sy), 3.0, 1.5, color.alpha(0.65));
+                        p.circle((hx, sy), 3.0, 1.5, sec_color);
                     }
                     p.rounded(Rect::new(hx - 3.5, hy - 3.5, 7.0, 7.0), 3.5, pal.card_bg);
                     p.circle((hx, hy), 3.5, 2.0, color);
@@ -1174,7 +1179,7 @@ fn draw_area_chart(
                     } else {
                         format!("{ago} 秒前")
                     };
-                    let mut tip = if let (Some(sl), Some(sv)) = (&s_label, sec_val) {
+                    let mut tip = if let (Some(sl), Some((sv, _))) = (&s_label, sec_val) {
                         format!("{p_label} {} · {sl} {}", fmt_val(pval), fmt_val(sv))
                     } else {
                         format!("{p_label} {}", fmt_val(pval))

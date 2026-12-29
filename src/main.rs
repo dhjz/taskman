@@ -3,6 +3,8 @@
 mod app;
 mod config;
 mod format;
+#[cfg(windows)]
+mod jumplist;
 mod model;
 mod sampler;
 mod theme;
@@ -67,6 +69,9 @@ fn main() -> Result<(), cpui::Error> {
     if let Ok(bmp) = Bitmap::from_png(APP_ICON_PNG) {
         options = options.icon(bmp);
     }
+
+    #[cfg(windows)]
+    std::thread::spawn(jumplist::register);
 
     cpui::run(options, app)
 }

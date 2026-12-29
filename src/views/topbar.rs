@@ -51,6 +51,10 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
             },
         ),
         Page::Settings => ("设置", "外观、采样频率、系统集成与快捷键".to_string()),
+        Page::JumpList => (
+            "快捷菜单",
+            "自定义任务栏 TaskMan 图标右键菜单（Jump List，即时生效）".to_string(),
+        ),
     };
 
     ui.row()

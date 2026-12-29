@@ -31,7 +31,8 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, IMAGE_ICON, LoadImageW, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD,
+    MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
+    SetForegroundWindow, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_HOTKEY, WM_LBUTTONUP,
     WM_QUIT, WM_RBUTTONUP, WM_USER, WNDCLASSW,
 };
@@ -68,6 +69,7 @@ static TRAY_TX: OnceLock<Sender<TrayEvent>> = OnceLock::new();
 static WAKE_FN: OnceLock<cpui::Waker> = OnceLock::new();
 static HOTKEY_CMD: OnceLock<std::sync::Mutex<Option<HotkeyCmd>>> = OnceLock::new();
 static TRAY_LAN_IPS: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+static TASKBAR_CREATED_MSG: OnceLock<u32> = OnceLock::new();
 
 const CF_UNICODETEXT: u32 = 13;
 
@@ -230,18 +232,9 @@ pub fn init_tray_and_wake(
             return;
         }
 
-        let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, 16, 16, 0);
-        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
-        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = hwnd;
-        nid.uID = TRAY_UID;
-        nid.uFlags = NIF_MESSAGE | NIF_TIP | if !icon.is_null() { NIF_ICON } else { 0 };
-        nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = icon;
-        let tip: Vec<u16> = "TaskMan — 任务管理器".encode_utf16().collect();
-        let n = tip.len().min(nid.szTip.len() - 1);
-        nid.szTip[..n].copy_from_slice(&tip[..n]);
-        Shell_NotifyIconW(NIM_ADD, &nid);
+        let tc_name = wide_z("TaskbarCreated");
+        let _ = TASKBAR_CREATED_MSG.set(RegisterWindowMessageW(tc_name.as_ptr()));
+        let nid = add_tray_icon(hwnd, hinst);
 
         if let Some(hk) = initial_hotkey {
             RegisterHotKey(hwnd, HOTKEY_ID, hk.mods, hk.vk);
@@ -263,12 +256,33 @@ pub fn init_tray_and_wake(
     TrayHandle { hwnd }
 }
 
+unsafe fn add_tray_icon(hwnd: HWND, hinst: *mut core::ffi::c_void) -> NOTIFYICONDATAW {
+    let icon = unsafe { LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, 16, 16, 0) };
+    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = hwnd;
+    nid.uID = TRAY_UID;
+    nid.uFlags = NIF_MESSAGE | NIF_TIP | if !icon.is_null() { NIF_ICON } else { 0 };
+    nid.uCallbackMessage = WM_TRAY;
+    nid.hIcon = icon;
+    let tip: Vec<u16> = "TaskMan — 任务管理器".encode_utf16().collect();
+    let n = tip.len().min(nid.szTip.len() - 1);
+    nid.szTip[..n].copy_from_slice(&tip[..n]);
+    unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+    nid
+}
+
 unsafe extern "system" fn tray_wndproc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if TASKBAR_CREATED_MSG.get().is_some_and(|&m| m != 0 && msg == m) {
+        let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let _ = unsafe { add_tray_icon(hwnd, hinst) };
+        return 0;
+    }
     match msg {
         WM_TRAY => {
             match lparam as u32 {
@@ -410,7 +424,16 @@ pub fn open_services_msc() {
 
 /// Launches a Windows shell item / snap-in (e.g. `services.msc`, `control.exe`, `regedit.exe`).
 pub fn open_system_tool(file: &str, params: Option<&str>) -> Result<(), String> {
-    let op = wide_z("open");
+    open_system_tool_verb("open", file, params)
+}
+
+/// Launches a Windows shell item / program elevated (triggers UAC if not already admin).
+pub fn open_system_tool_as_admin(file: &str, params: Option<&str>) -> Result<(), String> {
+    open_system_tool_verb("runas", file, params)
+}
+
+fn open_system_tool_verb(verb: &str, file: &str, params: Option<&str>) -> Result<(), String> {
+    let op = wide_z(verb);
     let file_w = wide_z(file);
     let params_w = params.map(wide_z);
     let params_ptr = params_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
