@@ -178,6 +178,7 @@ fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core
         "总计",
         Some("内核态"),
         fmt_percent,
+        &[],
     );
 
     if !sys.cores.is_empty() {
@@ -259,6 +260,7 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
     header(ui, pal, "内存", title_right.trim());
 
     let data: Vec<f32> = app.history.mem_pct.iter().copied().collect();
+    let mem_total = sys.mem_total;
     draw_area_chart(
         ui,
         pal,
@@ -271,7 +273,15 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
         PERF_CHART_HEIGHT,
         "使用率",
         None,
-        fmt_percent,
+        move |v| {
+            if mem_total > 0 {
+                let used = (v as f64 / 100.0 * mem_total as f64) as u64;
+                format!("{} ({})", fmt_percent(v), fmt_bytes(used))
+            } else {
+                fmt_percent(v)
+            }
+        },
+        &[],
     );
 
     let metrics = [
@@ -327,6 +337,18 @@ fn render_disk(
         .get(idx)
         .map(|q| q.iter().copied().collect())
         .unwrap_or_default();
+    let disk_read: Vec<f32> = app
+        .history
+        .disk_read
+        .get(idx)
+        .map(|q| q.iter().copied().collect())
+        .unwrap_or_default();
+    let disk_write: Vec<f32> = app
+        .history
+        .disk_write
+        .get(idx)
+        .map(|q| q.iter().copied().collect())
+        .unwrap_or_default();
     draw_area_chart(
         ui,
         pal,
@@ -340,6 +362,10 @@ fn render_disk(
         "活动",
         None,
         fmt_percent,
+        &[
+            (&disk_read, "读", fmt_chart_rate),
+            (&disk_write, "写", fmt_chart_rate),
+        ],
     );
 
     let metrics = [
@@ -728,7 +754,8 @@ fn render_nic(
         PERF_CHART_HEIGHT,
         "接收",
         Some("发送"),
-        |v| if v < 1.0 { "0 B/s".into() } else { fmt_rate(v as u64) },
+        fmt_chart_rate,
+        &[],
     );
 
     let metrics = [
@@ -790,6 +817,7 @@ fn render_gpu(
         "利用率",
         None,
         fmt_percent,
+        &[],
     );
 
     let metrics = [
@@ -974,6 +1002,14 @@ fn spec_grid(ui: &mut Ui<'_>, pal: Palette, items: &[(&str, String)], cols: usiz
     });
 }
 
+fn fmt_chart_rate(v: f32) -> String {
+    if v < 1.0 {
+        "0 B/s".into()
+    } else {
+        fmt_rate(v as u64)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_area_chart(
     ui: &mut Ui<'_>,
@@ -987,10 +1023,15 @@ fn draw_area_chart(
     height: f32,
     primary_label: &str,
     secondary_label: Option<&str>,
-    fmt_val: fn(f32) -> String,
+    fmt_val: impl Fn(f32) -> String + 'static,
+    extras: &[(&[f32], &str, fn(f32) -> String)],
 ) {
     let primary_owned = series.to_vec();
     let secondary_owned = secondary.map(|s| s.to_vec());
+    let extras_owned: Vec<(Vec<f32>, String, fn(f32) -> String)> = extras
+        .iter()
+        .map(|(vals, label, f)| (vals.to_vec(), (*label).to_string(), *f))
+        .collect();
     let left_s = left_label.to_string();
     let right_s = right_label.to_string();
     let p_label = primary_label.to_string();
@@ -1133,11 +1174,20 @@ fn draw_area_chart(
                     } else {
                         format!("{ago} 秒前")
                     };
-                    let tip = if let (Some(sl), Some(sv)) = (&s_label, sec_val) {
-                        format!("{p_label} {} · {sl} {} ({time_str})", fmt_val(pval), fmt_val(sv))
+                    let mut tip = if let (Some(sl), Some(sv)) = (&s_label, sec_val) {
+                        format!("{p_label} {} · {sl} {}", fmt_val(pval), fmt_val(sv))
                     } else {
-                        format!("{p_label} {} ({time_str})", fmt_val(pval))
+                        format!("{p_label} {}", fmt_val(pval))
                     };
+                    for (evals, elabel, efmt) in &extras_owned {
+                        let extra_start = HISTORY_LEN.saturating_sub(evals.len());
+                        if let Some(ev) =
+                            slot.checked_sub(extra_start).and_then(|ei| evals.get(ei).copied())
+                        {
+                            tip.push_str(&format!(" · {elabel} {}", efmt(ev)));
+                        }
+                    }
+                    tip.push_str(&format!(" ({time_str})"));
                     let font = Font::ui(11.5);
                     let tw = p.measure(font, &tip);
                     let box_w = tw + 14.0;

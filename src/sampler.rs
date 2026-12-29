@@ -15,7 +15,8 @@ pub struct PerfHistory {
     pub cpu_kernel: VecDeque<f32>,
     pub mem_pct: VecDeque<f32>,
     pub disk_active: Vec<VecDeque<f32>>,
-    pub disk_rw: Vec<VecDeque<f32>>,
+    pub disk_read: Vec<VecDeque<f32>>,
+    pub disk_write: Vec<VecDeque<f32>>,
     pub net_rx: Vec<VecDeque<f32>>,
     pub net_tx: Vec<VecDeque<f32>>,
     pub gpu_util: Vec<VecDeque<f32>>,
@@ -41,15 +42,17 @@ impl PerfHistory {
 
         self.disk_active
             .resize_with(snap.hardware.disks.len(), VecDeque::new);
-        self.disk_rw
+        self.disk_read
+            .resize_with(snap.hardware.disks.len(), VecDeque::new);
+        self.disk_write
             .resize_with(snap.hardware.disks.len(), VecDeque::new);
         for (i, d) in snap.hardware.disks.iter().enumerate() {
             Self::push_capped(
                 &mut self.disk_active[i],
                 d.active.unwrap_or(0.0).clamp(0.0, 100.0),
             );
-            let rw = d.read.unwrap_or(0).saturating_add(d.write.unwrap_or(0)) as f32;
-            Self::push_capped(&mut self.disk_rw[i], rw);
+            Self::push_capped(&mut self.disk_read[i], d.read.unwrap_or(0) as f32);
+            Self::push_capped(&mut self.disk_write[i], d.write.unwrap_or(0) as f32);
         }
 
         self.net_rx

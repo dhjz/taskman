@@ -114,19 +114,19 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
 
         let columns = [
             TableColumn::new("协议").w(70.0).sortable().resizable(),
-            TableColumn::new("本地地址").w(160.0).sortable().resizable(),
+            TableColumn::new("本地地址").w(124.0).sortable().resizable(),
             TableColumn::new("本地端口")
                 .w(82.0)
                 .align(Align::End)
                 .sortable()
                 .resizable(),
-            TableColumn::new("远程地址").w(160.0).sortable().resizable(),
+            TableColumn::new("远程地址").w(124.0).sortable().resizable(),
             TableColumn::new("远程端口")
                 .w(82.0)
                 .align(Align::End)
                 .sortable()
                 .resizable(),
-            TableColumn::new("状态").w(96.0).sortable().resizable(),
+            TableColumn::new("状态").w(78.0).sortable().resizable(),
             TableColumn::new("PID")
                 .w(72.0)
                 .align(Align::End)
