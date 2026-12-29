@@ -289,7 +289,42 @@ fn render_process_detail(
     });
 
     info_card(ui, pal, "进程信息", |ui| {
-        kv(ui, pal, "PID / 父 PID", &format!("{} / {}", p.pid, p.ppid));
+        let mut jump_ppid = None;
+        ui.row().w_fill().items_center().children(|ui| {
+            ui.text("PID / 父 PID")
+                .text_size(13)
+                .text_color(pal.text_secondary);
+            ui.spacer();
+            ui.text(format!("{} / ", p.pid))
+                .text_size(13)
+                .text_color(pal.text_primary)
+                .tabular_nums(true);
+            if p.ppid != 0 {
+                let (_, resp) = ui
+                    .row()
+                    .px(4)
+                    .py(1)
+                    .rounded(4)
+                    .hover(|s| s.bg(pal.subtle_bg))
+                    .children_with_response(|ui| {
+                        ui.text(p.ppid.to_string())
+                            .text_size(13)
+                            .text_color(pal.accent_text)
+                            .tabular_nums(true);
+                    });
+                if resp.clicked() {
+                    jump_ppid = Some(p.ppid);
+                }
+            } else {
+                ui.text("0")
+                    .text_size(13)
+                    .text_color(pal.text_primary)
+                    .tabular_nums(true);
+            }
+        });
+        if let Some(ppid) = jump_ppid {
+            app.jump_to_parent_process(ppid);
+        }
         kv(ui, pal, "会话 ID", &p.session_id.to_string());
         kv(ui, pal, "基础优先级", &p.base_priority.to_string());
         kv(ui, pal, "数字签名", fmt_signature(p.signature.as_deref()));

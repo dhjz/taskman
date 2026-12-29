@@ -831,6 +831,19 @@ impl TaskManApp {
         self.page = Page::Processes;
     }
 
+    pub fn jump_to_parent_process(&mut self, ppid: u32) {
+        let exists = ppid != 0
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.processes.iter().any(|p| p.pid == ppid));
+        if exists {
+            self.jump_to_process(ppid);
+        } else {
+            self.toast(format!("父进程已退出或不存在 (PID {ppid})"), Tone::Warning);
+        }
+    }
+
     /// Builds grouped/sorted/filtered rows for the Processes virtualized table.
     ///
     /// When grouping is enabled, uses `argus_view_logic::model::AppKeys` (mirroring

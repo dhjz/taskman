@@ -789,6 +789,14 @@ fn render_process_pane(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         ui.copy_text(p.pid.to_string());
                         app.toast(format!("已复制 PID：{}", p.pid), Tone::Success);
                     }
+                    if p.ppid != 0
+                        && ui
+                            .menu_item(format!("定位父进程 (PID {})", p.ppid))
+                            .icon(IconName::Search)
+                            .clicked()
+                    {
+                        app.jump_to_parent_process(p.ppid);
+                    }
                 });
             }
         }

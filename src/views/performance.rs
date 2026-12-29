@@ -6,7 +6,8 @@ use cpui::{
 use crate::app::TaskManApp;
 use crate::format::{
     disk_bus_zh, fmt_bytes, fmt_bytes_u128, fmt_count, fmt_link_speed, fmt_mhz, fmt_mhz_f32,
-    fmt_percent_int, fmt_rate, fmt_rate_opt, fmt_temp, fmt_uptime_compact, fmt_watts, nic_kind_zh,
+    fmt_percent, fmt_percent_int, fmt_rate, fmt_rate_opt, fmt_temp, fmt_uptime_compact, fmt_watts,
+    nic_kind_zh,
 };
 use crate::model::PerfDevice;
 use crate::sampler::HISTORY_LEN;
@@ -174,6 +175,9 @@ fn render_cpu(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_core
         "% 利用率（浅线内核态）",
         "100%",
         PERF_CHART_HEIGHT,
+        "总计",
+        Some("内核态"),
+        fmt_percent,
     );
 
     if !sys.cores.is_empty() {
@@ -265,6 +269,9 @@ fn render_memory(app: &TaskManApp, ui: &mut Ui<'_>, pal: Palette, snap: &argus_c
         "内存使用率",
         "100%",
         PERF_CHART_HEIGHT,
+        "使用率",
+        None,
+        fmt_percent,
     );
 
     let metrics = [
@@ -330,6 +337,9 @@ fn render_disk(
         "活动时间",
         "100%",
         PERF_CHART_HEIGHT,
+        "活动",
+        None,
+        fmt_percent,
     );
 
     let metrics = [
@@ -716,6 +726,9 @@ fn render_nic(
         "吞吐量（实线接收 / 浅线发送）",
         &fmt_rate(max_val as u64),
         PERF_CHART_HEIGHT,
+        "接收",
+        Some("发送"),
+        |v| if v < 1.0 { "0 B/s".into() } else { fmt_rate(v as u64) },
     );
 
     let metrics = [
@@ -774,6 +787,9 @@ fn render_gpu(
         "% 利用率",
         "100%",
         PERF_CHART_HEIGHT,
+        "利用率",
+        None,
+        fmt_percent,
     );
 
     let metrics = [
@@ -969,101 +985,177 @@ fn draw_area_chart(
     left_label: &str,
     right_label: &str,
     height: f32,
+    primary_label: &str,
+    secondary_label: Option<&str>,
+    fmt_val: fn(f32) -> String,
 ) {
     let primary_owned = series.to_vec();
     let secondary_owned = secondary.map(|s| s.to_vec());
     let left_s = left_label.to_string();
     let right_s = right_label.to_string();
+    let p_label = primary_label.to_string();
+    let s_label = secondary_label.map(|s| s.to_string());
+    let pointer = ui.pointer();
 
-    ui.canvas(Sizing::FILL, height).paint(move |p| {
-        let (w, h) = p.size();
-        if w < 40.0 || h < 40.0 {
-            return;
-        }
-        p.rounded(Rect::new(0.0, 0.0, w, h), 8.0, pal.card_bg);
-
-        let pad_x = 12.0;
-        let pad_top = 22.0;
-        let pad_bot = 20.0;
-        let plot_w = (w - pad_x * 2.0).max(1.0);
-        let plot_h = (h - pad_top - pad_bot).max(1.0);
-        let safe_max = max_y.max(1.0);
-
-        p.text(Font::ui(12.0), (pad_x, 5.0), &left_s, pal.text_tertiary);
-        let rw = p.measure(Font::ui(12.0), &right_s);
-        p.text(Font::ui(12.0), (w - pad_x - rw, 5.0), &right_s, pal.text_tertiary);
-        p.text(Font::ui(12.0), (pad_x, h - 15.0), "60 秒", pal.text_tertiary);
-        p.text(Font::ui(12.0), (w - pad_x - 10.0, h - 15.0), "0", pal.text_tertiary);
-
-        for i in 0..=4 {
-            let y = pad_top + plot_h * (i as f32 / 4.0);
-            p.line((pad_x, y), (w - pad_x, y), 1.0, pal.divider.alpha(0.65));
-        }
-        for i in 0..=6 {
-            let x = pad_x + plot_w * (i as f32 / 6.0);
-            p.line(
-                (x, pad_top),
-                (x, pad_top + plot_h),
-                1.0,
-                pal.divider.alpha(0.35),
-            );
-        }
-
-        let mut draw_line = |vals: &[f32], stroke_color: Color, fill: bool, stroke_w: f32| {
-            if vals.len() < 2 {
+    ui.canvas(Sizing::FILL, height)
+        .track_pointer()
+        .paint(move |p| {
+            let (w, h) = p.size();
+            if w < 40.0 || h < 40.0 {
                 return;
             }
-            let total_slots = (HISTORY_LEN - 1) as f32;
-            let start_offset = (HISTORY_LEN.saturating_sub(vals.len())) as f32;
-            let mut line_path = Path::new();
-            let mut area_path = Path::new();
-            let base_y = pad_top + plot_h;
-            let mut first_x = pad_x;
-            let mut last_x = pad_x;
+            p.rounded(Rect::new(0.0, 0.0, w, h), 8.0, pal.card_bg);
 
-            for (i, &val) in vals.iter().enumerate() {
-                let x = pad_x + ((start_offset + i as f32) / total_slots) * plot_w;
-                let ratio = (val / safe_max).clamp(0.0, 1.0);
-                let y = pad_top + (1.0 - ratio) * plot_h;
-                if i == 0 {
-                    first_x = x;
-                    line_path.move_to(x, y);
-                    area_path.move_to(x, base_y);
-                    area_path.line_to(x, y);
-                } else {
-                    line_path.line_to(x, y);
-                    area_path.line_to(x, y);
-                }
-                last_x = x;
+            let pad_x = 12.0;
+            let pad_top = 22.0;
+            let pad_bot = 20.0;
+            let plot_w = (w - pad_x * 2.0).max(1.0);
+            let plot_h = (h - pad_top - pad_bot).max(1.0);
+            let safe_max = max_y.max(1.0);
+
+            p.text(Font::ui(12.0), (pad_x, 5.0), &left_s, pal.text_tertiary);
+            let rw = p.measure(Font::ui(12.0), &right_s);
+            p.text(Font::ui(12.0), (w - pad_x - rw, 5.0), &right_s, pal.text_tertiary);
+            p.text(Font::ui(12.0), (pad_x, h - 15.0), "60 秒", pal.text_tertiary);
+            p.text(Font::ui(12.0), (w - pad_x - 10.0, h - 15.0), "0", pal.text_tertiary);
+
+            for i in 0..=4 {
+                let y = pad_top + plot_h * (i as f32 / 4.0);
+                p.line((pad_x, y), (w - pad_x, y), 1.0, pal.divider.alpha(0.65));
             }
-            if fill {
-                area_path.line_to(last_x, base_y);
-                area_path.line_to(first_x, base_y);
-                area_path.close();
-                let stops = [
-                    ColorStop::new(stroke_color.alpha(0.28), 0.0),
-                    ColorStop::new(stroke_color.alpha(0.03), 1.0),
-                ];
-                p.fill_path_gradient(
-                    &area_path,
-                    FillRule::NonZero,
-                    GradientShape::Linear(90.0),
-                    &stops,
-                    Rect::new(pad_x, pad_top, plot_w, plot_h),
+            for i in 0..=6 {
+                let x = pad_x + plot_w * (i as f32 / 6.0);
+                p.line(
+                    (x, pad_top),
+                    (x, pad_top + plot_h),
+                    1.0,
+                    pal.divider.alpha(0.35),
                 );
             }
-            p.stroke_path(
-                &line_path,
-                StrokeStyle::new(stroke_w)
-                    .cap(LineCap::Round)
-                    .join(LineJoin::Round),
-                stroke_color,
-            );
-        };
 
-        if let Some(sec) = &secondary_owned {
-            draw_line(sec, color.alpha(0.55), false, 1.5);
-        }
-        draw_line(&primary_owned, color, true, 2.0);
-    });
+            let mut draw_line = |vals: &[f32], stroke_color: Color, fill: bool, stroke_w: f32| {
+                if vals.len() < 2 {
+                    return;
+                }
+                let total_slots = (HISTORY_LEN - 1) as f32;
+                let start_offset = (HISTORY_LEN.saturating_sub(vals.len())) as f32;
+                let mut line_path = Path::new();
+                let mut area_path = Path::new();
+                let base_y = pad_top + plot_h;
+                let mut first_x = pad_x;
+                let mut last_x = pad_x;
+
+                for (i, &val) in vals.iter().enumerate() {
+                    let x = pad_x + ((start_offset + i as f32) / total_slots) * plot_w;
+                    let ratio = (val / safe_max).clamp(0.0, 1.0);
+                    let y = pad_top + (1.0 - ratio) * plot_h;
+                    if i == 0 {
+                        first_x = x;
+                        line_path.move_to(x, y);
+                        area_path.move_to(x, base_y);
+                        area_path.line_to(x, y);
+                    } else {
+                        line_path.line_to(x, y);
+                        area_path.line_to(x, y);
+                    }
+                    last_x = x;
+                }
+                if fill {
+                    area_path.line_to(last_x, base_y);
+                    area_path.line_to(first_x, base_y);
+                    area_path.close();
+                    let stops = [
+                        ColorStop::new(stroke_color.alpha(0.28), 0.0),
+                        ColorStop::new(stroke_color.alpha(0.03), 1.0),
+                    ];
+                    p.fill_path_gradient(
+                        &area_path,
+                        FillRule::NonZero,
+                        GradientShape::Linear(90.0),
+                        &stops,
+                        Rect::new(pad_x, pad_top, plot_w, plot_h),
+                    );
+                }
+                p.stroke_path(
+                    &line_path,
+                    StrokeStyle::new(stroke_w)
+                        .cap(LineCap::Round)
+                        .join(LineJoin::Round),
+                    stroke_color,
+                );
+            };
+
+            if let Some(sec) = &secondary_owned {
+                draw_line(sec, color.alpha(0.55), false, 1.5);
+            }
+            draw_line(&primary_owned, color, true, 2.0);
+
+            let resp = p.response();
+            if resp.hovered()
+                && primary_owned.len() >= 2
+                && let Some((px, py)) = pointer
+            {
+                let rect = resp.rect();
+                let lx = px - rect.x;
+                let ly = py - rect.y;
+                if lx >= 0.0 && lx <= w && ly >= 0.0 && ly <= h {
+                    let total_slots = (HISTORY_LEN - 1) as f32;
+                    let start_slot = HISTORY_LEN.saturating_sub(primary_owned.len());
+                    let raw_slot = ((lx - pad_x) / plot_w * total_slots).round();
+                    let slot = raw_slot.clamp(start_slot as f32, total_slots) as usize;
+                    let idx = slot - start_slot;
+                    let hx = pad_x + (slot as f32 / total_slots) * plot_w;
+                    let pval = primary_owned[idx];
+                    let hy = pad_top + (1.0 - (pval / safe_max).clamp(0.0, 1.0)) * plot_h;
+
+                    p.line(
+                        (hx, pad_top),
+                        (hx, pad_top + plot_h),
+                        1.0,
+                        pal.text_tertiary.alpha(0.55),
+                    );
+
+                    let sec_val = secondary_owned.as_ref().and_then(|sec| {
+                        let sec_start = HISTORY_LEN.saturating_sub(sec.len());
+                        slot.checked_sub(sec_start).and_then(|si| sec.get(si).copied())
+                    });
+                    if let Some(sv) = sec_val {
+                        let sy = pad_top + (1.0 - (sv / safe_max).clamp(0.0, 1.0)) * plot_h;
+                        p.rounded(Rect::new(hx - 3.0, sy - 3.0, 6.0, 6.0), 3.0, pal.card_bg);
+                        p.circle((hx, sy), 3.0, 1.5, color.alpha(0.65));
+                    }
+                    p.rounded(Rect::new(hx - 3.5, hy - 3.5, 7.0, 7.0), 3.5, pal.card_bg);
+                    p.circle((hx, hy), 3.5, 2.0, color);
+
+                    let ago = (HISTORY_LEN - 1).saturating_sub(slot);
+                    let time_str = if ago == 0 {
+                        "当前".to_string()
+                    } else {
+                        format!("{ago} 秒前")
+                    };
+                    let tip = if let (Some(sl), Some(sv)) = (&s_label, sec_val) {
+                        format!("{p_label} {} · {sl} {} ({time_str})", fmt_val(pval), fmt_val(sv))
+                    } else {
+                        format!("{p_label} {} ({time_str})", fmt_val(pval))
+                    };
+                    let font = Font::ui(11.5);
+                    let tw = p.measure(font, &tip);
+                    let box_w = tw + 14.0;
+                    let box_h = 22.0;
+                    let tx = if hx + 10.0 + box_w <= w - pad_x {
+                        hx + 10.0
+                    } else {
+                        (hx - 10.0 - box_w).max(pad_x)
+                    };
+                    let ty = (hy - box_h * 0.5).clamp(pad_top, pad_top + plot_h - box_h);
+                    p.rounded(
+                        Rect::new(tx - 1.0, ty - 1.0, box_w + 2.0, box_h + 2.0),
+                        6.0,
+                        pal.border_soft,
+                    );
+                    p.rounded(Rect::new(tx, ty, box_w, box_h), 5.0, pal.card_bg);
+                    p.text(font, (tx + 7.0, ty + 4.0), &tip, pal.text_primary);
+                }
+            }
+        });
 }
