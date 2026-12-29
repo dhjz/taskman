@@ -167,6 +167,24 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                         "devmgmt.msc",
                         None,
                     );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::Volume,
+                        "声音设置",
+                        "control.exe",
+                        Some("mmsys.cpl"),
+                    );
+                    system_tool_item(
+                        app,
+                        ui,
+                        pal,
+                        IconName::Battery,
+                        "电源选项",
+                        "control.exe",
+                        Some("powercfg.cpl"),
+                    );
                     let hosts_path = format!(
                         r"{}\System32\drivers\etc\hosts",
                         std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
