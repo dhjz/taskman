@@ -289,7 +289,8 @@ fn render_process_detail(
     });
 
     info_card(ui, pal, "进程信息", |ui| {
-        let mut jump_ppid = None;
+        let parent_alive = app.has_live_parent(p);
+        let mut jump_parent = false;
         ui.row().w_fill().items_center().children(|ui| {
             ui.text("PID / 父 PID")
                 .text_size(13)
@@ -299,7 +300,7 @@ fn render_process_detail(
                 .text_size(13)
                 .text_color(pal.text_primary)
                 .tabular_nums(true);
-            if p.ppid != 0 {
+            if parent_alive {
                 let (_, resp) = ui
                     .row()
                     .px(4)
@@ -313,17 +314,22 @@ fn render_process_detail(
                             .tabular_nums(true);
                     });
                 if resp.clicked() {
-                    jump_ppid = Some(p.ppid);
+                    jump_parent = true;
                 }
-            } else {
+            } else if p.ppid == 0 {
                 ui.text("0")
                     .text_size(13)
                     .text_color(pal.text_primary)
                     .tabular_nums(true);
+            } else {
+                ui.text(format!("{} (已退出)", p.ppid))
+                    .text_size(13)
+                    .text_color(pal.text_tertiary)
+                    .tabular_nums(true);
             }
         });
-        if let Some(ppid) = jump_ppid {
-            app.jump_to_parent_process(ppid);
+        if jump_parent {
+            app.jump_to_parent_process(p);
         }
         kv(ui, pal, "会话 ID", &p.session_id.to_string());
         kv(ui, pal, "基础优先级", &p.base_priority.to_string());

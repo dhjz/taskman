@@ -826,21 +826,58 @@ impl TaskManApp {
     }
 
     pub fn jump_to_process(&mut self, pid: u32) {
-        self.selected_pid = Some(pid);
-        self.search = pid.to_string();
         self.page = Page::Processes;
+        self.search.clear();
+        self.selected_pid = Some(pid);
+        self.selected_group_key = None;
+
+        // Expand the containing group when grouped view is active so the exact child row exists.
+        if self.cfg.group_processes
+            && let Some(snap) = &self.snapshot
+            && let Some(idx) = snap.processes.iter().position(|p| p.pid == pid)
+        {
+            let keys = AppKeys::of(&snap.processes);
+            let key = keys.get(idx).to_string();
+            let group_size = (0..snap.processes.len())
+                .filter(|&i| keys.get(i) == key)
+                .count();
+            if group_size > 1 {
+                self.expanded_groups.insert(key);
+            }
+        }
+
+        self.mark_rows_dirty();
+        let rows = self.ensure_process_rows();
+        self.selected_proc_row = rows.iter().position(|r| {
+            matches!(r, ProcessDisplayRow::Process { row, .. } if row.pid == pid)
+        });
     }
 
-    pub fn jump_to_parent_process(&mut self, ppid: u32) {
-        let exists = ppid != 0
-            && self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.processes.iter().any(|p| p.pid == ppid));
-        if exists {
-            self.jump_to_process(ppid);
+    pub fn has_live_parent(&self, child: &ProcessRow) -> bool {
+        if child.ppid == 0 {
+            return false;
+        }
+        let Some(snap) = &self.snapshot else {
+            return false;
+        };
+        let Some(parent) = snap.processes.iter().find(|p| p.pid == child.ppid) else {
+            return false;
+        };
+        if parent.create_time.is_known() && child.create_time.is_known() {
+            parent.create_time <= child.create_time
         } else {
-            self.toast(format!("父进程已退出或不存在 (PID {ppid})"), Tone::Warning);
+            true
+        }
+    }
+
+    pub fn jump_to_parent_process(&mut self, child: &ProcessRow) {
+        if self.has_live_parent(child) {
+            self.jump_to_process(child.ppid);
+        } else {
+            self.toast(
+                format!("父进程已退出或不存在 (PID {})", child.ppid),
+                Tone::Warning,
+            );
         }
     }
 
