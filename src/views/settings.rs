@@ -189,6 +189,9 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                 });
             });
 
+            #[cfg(all(windows, feature = "plugin-taskbar"))]
+            render_taskbar_plugin_card(app, ui, pal);
+
             // Privileges & system shortcuts
             section_card(ui, pal, "权限与系统工具", |ui| {
                 row_item(
@@ -321,6 +324,235 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
             });
                 });
         });
+}
+
+#[cfg(all(windows, feature = "plugin-taskbar"))]
+fn render_taskbar_plugin_card(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
+    use crate::plugins::taskbar::config::{
+        ICON_COLOR_PRESETS, TaskbarIcon, TaskbarPosition, parse_hex_color,
+    };
+
+    let apply_now = |app: &mut TaskManApp, ok_msg: &str| {
+        app.taskbar_cfg.save_to_app(&mut app.cfg);
+        crate::plugins::taskbar::reload(app.taskbar_cfg.clone());
+        app.toast(ok_msg, Tone::Success);
+    };
+
+    section_card(ui, pal, "任务栏快捷菜单", |ui| {
+        let prev_enabled = app.taskbar_cfg.enabled;
+        row_item(
+            ui,
+            pal,
+            "在任务栏显示快捷菜单按钮",
+            "点击弹出与 JumpList 共用的系统快捷菜单；修改实时生效并保存到 data/config.json",
+            |ui| {
+                ui.switch(&mut app.taskbar_cfg.enabled, "");
+            },
+        );
+        if app.taskbar_cfg.enabled != prev_enabled {
+            let msg = if app.taskbar_cfg.enabled {
+                "已显示任务栏快捷菜单"
+            } else {
+                "已隐藏任务栏快捷菜单"
+            };
+            apply_now(app, msg);
+        }
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut picked_pos: Option<TaskbarPosition> = None;
+        row_item(
+            ui,
+            pal,
+            "显示位置",
+            "支持任务栏左侧、Win11 居中图标左侧、通知区域左侧或自定义 X 坐标",
+            |ui| {
+                for (pos, label) in [
+                    (TaskbarPosition::Left, "左侧"),
+                    (TaskbarPosition::Center, "居中左侧"),
+                    (TaskbarPosition::Right, "右侧"),
+                    (TaskbarPosition::Custom, "自定义"),
+                ] {
+                    let active = app.taskbar_cfg.position == pos;
+                    let clicked = if active {
+                        ui.button(label).primary().small().clicked()
+                    } else {
+                        ui.button(label).ghost().small().clicked()
+                    };
+                    if clicked && !active {
+                        picked_pos = Some(pos);
+                    }
+                }
+            },
+        );
+        if let Some(pos) = picked_pos {
+            app.taskbar_cfg.position = pos;
+            if pos == TaskbarPosition::Custom && app.taskbar_cfg.offset_x < 10 {
+                app.taskbar_cfg.offset_x = 180;
+            }
+            apply_now(app, "已更新任务栏快捷菜单位置");
+        }
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut selected_icon = app.taskbar_cfg.icon.as_str().to_string();
+        let icon_opts: Vec<(String, &'static str)> = TaskbarIcon::ALL
+            .iter()
+            .map(|(_, val, label)| ((*val).to_string(), *label))
+            .collect();
+        row_item(
+            ui,
+            pal,
+            "图标样式",
+            "实时切换任务栏快捷菜单图标（抗锯齿矢量绘制）",
+            |ui| {
+                if ui.select(&mut selected_icon, &icon_opts).small().changed() {
+                    app.taskbar_cfg.icon = TaskbarIcon::from_str(&selected_icon);
+                    apply_now(app, "已切换图标样式");
+                }
+            },
+        );
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut picked_color: Option<&'static str> = None;
+        row_item(
+            ui,
+            pal,
+            "图标颜色",
+            "可选主题色或跟随任务栏深浅色自动黑白",
+            |ui| {
+                let cur = app.taskbar_cfg.icon_color.trim().to_ascii_uppercase();
+                for &(hex, name) in ICON_COLOR_PRESETS {
+                    let active = cur == hex.to_ascii_uppercase();
+                    if let Some((r, g, b)) = parse_hex_color(hex) {
+                        let c = cpui::Color::hex(
+                            ((r as u32) << 16) | ((g as u32) << 8) | (b as u32),
+                        );
+                        let (_, resp) = ui
+                            .row()
+                            .w(22)
+                            .h(22)
+                            .rounded(11)
+                            .bg(c)
+                            .border(
+                                if active { 2.0 } else { 1.0 },
+                                if active {
+                                    pal.text_primary
+                                } else {
+                                    pal.border_soft
+                                },
+                            )
+                            .children_with_response(|_| {});
+                        if resp.clicked() && !active {
+                            picked_color = Some(hex);
+                        }
+                    } else {
+                        let clicked = if active {
+                            ui.button(name).primary().small().clicked()
+                        } else {
+                            ui.button(name).ghost().small().clicked()
+                        };
+                        if clicked && !active {
+                            picked_color = Some(hex);
+                        }
+                    }
+                }
+            },
+        );
+        if let Some(hex) = picked_color {
+            app.taskbar_cfg.icon_color = hex.to_string();
+            apply_now(app, "已切换图标颜色");
+        }
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let offset_label = if app.taskbar_cfg.position == TaskbarPosition::Custom {
+            "自定义 X 坐标 (px)"
+        } else {
+            "水平偏移 (px)"
+        };
+        let offset_desc = match app.taskbar_cfg.position {
+            TaskbarPosition::Custom => "拖动实时预览距任务栏最左侧的像素位置",
+            TaskbarPosition::Left => "拖动实时预览距任务栏最左侧的间距",
+            TaskbarPosition::Center => "拖动实时预览距 Win11 居中图标左侧的间距",
+            TaskbarPosition::Right => "拖动实时预览距通知区域左侧的间距",
+        };
+        let (min_off, max_off) = if app.taskbar_cfg.position == TaskbarPosition::Custom {
+            (0.0f32, 1920.0f32.max(app.taskbar_cfg.offset_x as f32))
+        } else {
+            (-200.0f32, 600.0f32.max(app.taskbar_cfg.offset_x as f32))
+        };
+        let mut off_val = app.taskbar_cfg.offset_x as f32;
+        row_item(ui, pal, offset_label, offset_desc, |ui| {
+            let changed = ui
+                .slider(&mut off_val, min_off..=max_off)
+                .step(1.0)
+                .w(200)
+                .changed();
+            ui.text(format!("{} px", off_val.round() as i32))
+                .w(54)
+                .text_size(12)
+                .text_color(pal.text_secondary)
+                .tabular_nums(true);
+            if changed {
+                app.taskbar_cfg.offset_x = off_val.round() as i32;
+                app.taskbar_cfg.save_to_app(&mut app.cfg);
+                crate::plugins::taskbar::reload(app.taskbar_cfg.clone());
+            }
+        });
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut next_icon_sz: Option<i32> = None;
+        row_item(ui, pal, "图标大小 (px)", "支持直接输入或点按 ± 微调（12–36 px），实时生效", |ui| {
+            if ui.button("−").ghost().small().clicked() {
+                next_icon_sz = Some((app.taskbar_cfg.icon_size - 1).clamp(12, 36));
+            }
+            if ui
+                .text_input(&mut app.taskbar_icon_size_draft)
+                .w(54)
+                .changed()
+                && let Ok(v) = app.taskbar_icon_size_draft.trim().parse::<i32>()
+                && (12..=36).contains(&v)
+            {
+                next_icon_sz = Some(v);
+            }
+            if ui.button("+").ghost().small().clicked() {
+                next_icon_sz = Some((app.taskbar_cfg.icon_size + 1).clamp(12, 36));
+            }
+            ui.text("px")
+                .text_size(12)
+                .text_color(pal.text_tertiary);
+        });
+        if let Some(sz) = next_icon_sz {
+            app.taskbar_cfg.icon_size = sz;
+            app.taskbar_icon_size_draft = sz.to_string();
+            app.taskbar_cfg.save_to_app(&mut app.cfg);
+            crate::plugins::taskbar::reload(app.taskbar_cfg.clone());
+        }
+
+        ui.row().w_fill().h(1).bg(pal.divider);
+
+        let mut width_val = app.taskbar_cfg.width as f32;
+        row_item(ui, pal, "按钮宽度 (px)", "拖动实时预览任务栏快捷菜单按钮宽度", |ui| {
+            let changed = ui
+                .slider(&mut width_val, 24.0..=160.0)
+                .step(1.0)
+                .w(200)
+                .changed();
+            ui.text(format!("{} px", width_val.round() as i32))
+                .w(54)
+                .text_size(12)
+                .text_color(pal.text_secondary)
+                .tabular_nums(true);
+            if changed {
+                app.taskbar_cfg.width = width_val.round() as i32;
+                app.taskbar_cfg.save_to_app(&mut app.cfg);
+                crate::plugins::taskbar::reload(app.taskbar_cfg.clone());
+            }
+        });
+    });
 }
 
 fn section_card(ui: &mut Ui<'_>, pal: Palette, title: &str, body: impl FnOnce(&mut Ui<'_>)) {

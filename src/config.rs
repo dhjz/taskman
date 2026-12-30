@@ -30,7 +30,7 @@ impl ThemeMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme: ThemeMode,
@@ -60,6 +60,8 @@ pub struct AppConfig {
     pub conn_filter: String,
     /// GitHub release mirror prefix for checking/downloading updates. Empty means direct GitHub.
     pub update_mirror: String,
+    /// Per-plugin configuration sections stored in `data/config.json`.
+    pub plugins: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for AppConfig {
@@ -84,6 +86,7 @@ impl Default for AppConfig {
             conn_sort_desc: false,
             conn_filter: "all".into(),
             update_mirror: "https://x.199311.xyz/".into(),
+            plugins: serde_json::Map::new(),
         }
     }
 }

@@ -6,6 +6,7 @@ mod format;
 #[cfg(windows)]
 mod jumplist;
 mod model;
+mod plugins;
 mod sampler;
 mod theme;
 mod updater;

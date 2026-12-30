@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TaskMan 任务栏快捷菜单图标预览</title>
+<style>
+  :root {
+    --bg: #f3f5f8;
+    --surface: #ffffff;
+    --text: #1c1f24;
+    --sub: #667085;
+    --border: #e4e7ec;
+    --accent: #0067c0;
+    --accent-soft: #e8f2fc;
+    --bar-bg: rgba(243, 243, 243, 0.92);
+    --bar-border: rgba(0, 0, 0, 0.08);
+    --bar-hover: rgba(0, 0, 0, 0.07);
+    --icon: #262626;
+    --preview-box: #edf0f4;
+  }
+  body.dark {
+    --bg: #14161a;
+    --surface: #1d2026;
+    --text: #f2f4f7;
+    --sub: #98a2b3;
+    --border: #2c313c;
+    --accent: #4cc2ff;
+    --accent-soft: rgba(76, 194, 255, 0.14);
+    --bar-bg: rgba(32, 32, 32, 0.95);
+    --bar-border: rgba(255, 255, 255, 0.08);
+    --bar-hover: rgba(255, 255, 255, 0.10);
+    --icon: #f0f0f0;
+    --preview-box: #262a33;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 24px 92px;
+    font-family: "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    transition: background .18s, color .18s;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  .subtitle { margin: 4px 0 0; font-size: 13px; color: var(--sub); }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  button {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    padding: 7px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 500;
+  }
+  body.dark button.primary { color: #0a1924; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    cursor: pointer;
+    transition: border-color .15s, transform .15s, box-shadow .15s;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card:hover {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+  .card.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 3px rgba(0, 103, 192, 0.14);
+  }
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .idx {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--sub);
+    font-variant-numeric: tabular-nums;
+  }
+  .name { font-size: 14px; font-weight: 600; }
+  .desc { font-size: 12px; color: var(--sub); margin: -6px 0 0; }
+  .zoom {
+    height: 76px;
+    border-radius: 10px;
+    background: var(--preview-box);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--icon);
+  }
+  .zoom svg { width: 42px; height: 42px; }
+  .taskbar {
+    height: 44px;
+    border-radius: 8px;
+    background: var(--bar-bg);
+    border: 1px solid var(--bar-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 10px;
+  }
+  .tb-slot {
+    width: 32px;
+    height: 36px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--icon);
+    transition: background .12s;
+  }
+  .tb-slot.me:hover, .card:hover .tb-slot.me { background: var(--bar-hover); }
+  .tb-slot svg { width: 16px; height: 16px; }
+  .tb-sep { width: 1px; height: 16px; background: var(--bar-border); margin: 0 4px; }
+  .tb-clock {
+    font-size: 10px;
+    line-height: 1.15;
+    color: var(--icon);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    opacity: .85;
+    margin-left: 4px;
+  }
+  .tb-label {
+    font-size: 11px;
+    color: var(--sub);
+    display: flex;
+    justify-content: space-between;
+  }
+  .footer-bar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.06);
+  }
+  .footer-text { font-size: 13px; color: var(--sub); }
+  .footer-text b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>TaskMan 任务栏快捷菜单 · 图标预览</h1>
+      <p class="subtitle">点击任意卡片选中，底部复制编号发给我即可按 1:1 抗锯齿矢量绘制到任务栏</p>
+    </div>
+    <div class="controls">
+      <button id="themeBtn">切换到深色任务栏</button>
+    </div>
+  </header>
+  <div class="grid" id="grid"></div>
+</div>
+
+<div class="footer-bar">
+  <span class="footer-text" id="selText">请点击上方任意一款图标</span>
+  <button class="primary" id="copyBtn" disabled>复制选择</button>
+</div>
+
+<script>
+const ICONS = [
+  {
+    id: "menu-card",
+    name: "圆角菜单卡（当前）",
+    desc: "细描边方框 + 三条圆头横线",
+    svg: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="1.65"/>
+          <path d="M7.5 8.5h9M7.5 12h9M7.5 15.5h5.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>`
+  },
+  {
+    id: "hamburger",
+    name: "极简三横线",
+    desc: "最干净耐看，Win11 经典菜单感",
+    svg: `<path d="M4.5 6.5h15M4.5 12h15M4.5 17.5h15" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>`
+  },
+  {
+    id: "staggered-bars",
+    name: "错落三横线",
+    desc: "长-短-更短，更灵动有节奏",
+    svg: `<path d="M4.5 6.5h15M4.5 12h11M4.5 17.5h7.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>`
+  },
+  {
+    id: "grid-outline",
+    name: "空心 2×2 网格",
+    desc: "轻盈不厚重，快捷工具面板风格",
+    svg: `<rect x="4" y="4" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>`
+  },
+  {
+    id: "grid-accent",
+    name: "三框 + 右上菱形",
+    desc: "比普通网格更有辨识度",
+    svg: `<rect x="4" y="4" width="6.5" height="6.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="3.25" fill="currentColor"/>
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/>`
+  },
+  {
+    id: "dots-9",
+    name: "3×3 圆点矩阵",
+    desc: "Launchpad 启动台风格，超百搭",
+    svg: `<circle cx="5.5" cy="5.5" r="1.75" fill="currentColor"/>
+          <circle cx="12" cy="5.5" r="1.75" fill="currentColor"/>
+          <circle cx="18.5" cy="5.5" r="1.75" fill="currentColor"/>
+          <circle cx="5.5" cy="12" r="1.75" fill="currentColor"/>
+          <circle cx="12" cy="12" r="1.75" fill="currentColor"/>
+          <circle cx="18.5" cy="12" r="1.75" fill="currentColor"/>
+          <circle cx="5.5" cy="18.5" r="1.75" fill="currentColor"/>
+          <circle cx="12" cy="18.5" r="1.75" fill="currentColor"/>
+          <circle cx="18.5" cy="18.5" r="1.75" fill="currentColor"/>`
+  },
+  {
+    id: "sliders",
+    name: "控制滑块",
+    desc: "系统快捷设置 / 控制中心感",
+    svg: `<path d="M4 7.5h16M4 16.5h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          <circle cx="9" cy="7.5" r="2.6" fill="var(--preview-box)" stroke="currentColor" stroke-width="1.7"/>
+          <circle cx="15" cy="16.5" r="2.6" fill="var(--preview-box)" stroke="currentColor" stroke-width="1.7"/>`
+  },
+  {
+    id: "bolt",
+    name: "极简闪电",
+    desc: "强调「一键直达 / 快速启动」",
+    svg: `<path d="M13.2 2.8L5.2 13h5.5l-.9 8.2 9-10.7h-5.6l0-7.7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>`
+  },
+  {
+    id: "layers",
+    name: "叠层清单",
+    desc: "很有 JumpList 弹出列表的感觉",
+    svg: `<path d="M12 3.8l8 4.2-8 4.2-8-4.2 8-4.2z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>
+          <path d="M4 12.2l8 4.2 8-4.2M4 16.4l8 4.2 8-4.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>`
+  },
+  {
+    id: "command",
+    name: "⌘ 命令符号",
+    desc: "优雅几何感，代表系统快捷指令",
+    svg: `<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>`
+  },
+  {
+    id: "sparkle",
+    name: "四芒星",
+    desc: "简洁高级，辨识度极高",
+    svg: `<path d="M12 3c.6 5.2 3.8 8.4 9 9-5.2.6-8.4 3.8-9 9-.6-5.2-3.8-8.4-9-9 5.2-.6 8.4-3.8 9-9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>`
+  },
+  {
+    id: "dot-list",
+    name: "圆点列表",
+    desc: "左侧圆点 + 右侧横线，经典快捷菜单",
+    svg: `<circle cx="5.2" cy="6.8" r="1.45" fill="currentColor"/>
+          <circle cx="5.2" cy="12" r="1.45" fill="currentColor"/>
+          <circle cx="5.2" cy="17.2" r="1.45" fill="currentColor"/>
+          <path d="M9.5 6.8h9.5M9.5 12h9.5M9.5 17.2h6.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>`
+  },
+  {
+    id: "terminal",
+    name: "终端提示符",
+    desc: "极客风系统工具箱（>_）",
+    svg: `<rect x="3.5" y="4.5" width="17" height="15" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.65"/>
+          <path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`
+  },
+  {
+    id: "hex-dot",
+    name: "六角螺母",
+    desc: "代表系统设置与常用工具",
+    svg: `<path d="M12 3.2l7.6 4.4v8.8L12 20.8l-7.6-4.4V7.6L12 3.2z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"/>
+          <circle cx="12" cy="12" r="2.7" fill="none" stroke="currentColor" stroke-width="1.65"/>`
+  }
+];
+
+const winLogo = `<svg viewBox="0 0 16 16" fill="#0078d4"><rect x="1" y="1" width="6.3" height="6.3" rx=".7"/><rect x="8.7" y="1" width="6.3" height="6.3" rx=".7"/><rect x="1" y="8.7" width="6.3" height="6.3" rx=".7"/><rect x="8.7" y="8.7" width="6.3" height="6.3" rx=".7"/></svg>`;
+const chevron = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10L8 6.5 11.5 10"/></svg>`;
+
+const grid = document.getElementById("grid");
+const selText = document.getElementById("selText");
+const copyBtn = document.getElementById("copyBtn");
+let selected = null;
+
+ICONS.forEach((ic, i) => {
+  const num = String(i + 1).padStart(2, "0");
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="name">${ic.name}</span>
+      <span class="idx">#${num}</span>
+    </div>
+    <p class="desc">${ic.desc}</p>
+    <div class="zoom">
+      <svg viewBox="0 0 24 24">${ic.svg}</svg>
+    </div>
+    <div class="tb-label"><span>任务栏实际 16px 预览</span><span>懸停高亮</span></div>
+    <div class="taskbar">
+      <div class="tb-slot">${winLogo}</div>
+      <div class="tb-sep"></div>
+      <div class="tb-slot me" title="${ic.name}"><svg viewBox="0 0 24 24">${ic.svg}</svg></div>
+      <div class="tb-slot">${chevron}</div>
+      <div class="tb-clock">10:25<br>12/30</div>
+    </div>
+  `.replace("懸停", "悬停");
+  card.addEventListener("click", () => {
+    document.querySelectorAll(".card").forEach(c => c.classList.remove("selected"));
+    card.classList.add("selected");
+    selected = { num, ...ic };
+    selText.innerHTML = `已选：<b>#${num} ${ic.name}</b>（${ic.id}）`;
+    copyBtn.disabled = false;
+  });
+  grid.appendChild(card);
+});
+
+copyBtn.addEventListener("click", async () => {
+  if (!selected) return;
+  const msg = `我选 #${selected.num} ${selected.name}（${selected.id}）`;
+  try {
+    await navigator.clipboard.writeText(msg);
+    copyBtn.textContent = "已复制！";
+  } catch {
+    prompt("请复制以下内容发给我：", msg);
+  }
+  setTimeout(() => { copyBtn.textContent = "复制选择"; }, 1400);
+});
+
+const themeBtn = document.getElementById("themeBtn");
+themeBtn.addEventListener("click", () => {
+  const dark = document.body.classList.toggle("dark");
+  themeBtn.textContent = dark ? "切换到浅色任务栏" : "切换到深色任务栏";
+});
+</script>
+</body>
+</html>

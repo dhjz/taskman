@@ -55,6 +55,9 @@ pub enum TrayEvent {
     Show,
     Toggle,
     OpenSettings,
+    #[cfg_attr(not(feature = "plugin-taskbar"), allow(dead_code))]
+    OpenJumpList,
+    TogglePlugin(usize),
     ToggleAutostart,
     RelaunchAdmin,
     CheckUpdate,
@@ -69,7 +72,12 @@ static TRAY_TX: OnceLock<Sender<TrayEvent>> = OnceLock::new();
 static WAKE_FN: OnceLock<cpui::Waker> = OnceLock::new();
 static HOTKEY_CMD: OnceLock<std::sync::Mutex<Option<HotkeyCmd>>> = OnceLock::new();
 static TRAY_LAN_IPS: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+static PLUGIN_MENU_LABELS: OnceLock<Vec<String>> = OnceLock::new();
 static TASKBAR_CREATED_MSG: OnceLock<u32> = OnceLock::new();
+
+pub fn set_plugin_menu_labels(labels: Vec<String>) {
+    let _ = PLUGIN_MENU_LABELS.set(labels);
+}
 
 const CF_UNICODETEXT: u32 = 13;
 
@@ -335,6 +343,11 @@ fn emit(ev: TrayEvent) {
     }
 }
 
+#[cfg_attr(not(feature = "plugin-taskbar"), allow(dead_code))]
+pub fn emit_tray_event(ev: TrayEvent) {
+    emit(ev);
+}
+
 unsafe fn show_tray_menu(hwnd: HWND) {
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
@@ -353,6 +366,13 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         append(4, "以管理员身份重启", MF_STRING);
     }
     append(7, "检查更新", MF_STRING);
+    let plugin_labels = PLUGIN_MENU_LABELS.get().map(Vec::as_slice).unwrap_or(&[]);
+    if !plugin_labels.is_empty() {
+        unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()) };
+        for (i, label) in plugin_labels.iter().enumerate() {
+            append(200 + i as u32, label, MF_STRING);
+        }
+    }
     let lan_ips: Vec<String> = TRAY_LAN_IPS
         .get()
         .and_then(|m| m.lock().ok())
@@ -391,6 +411,10 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     };
     unsafe { DestroyMenu(menu) };
 
+    if picked >= 200 {
+        emit(TrayEvent::TogglePlugin((picked - 200) as usize));
+        return;
+    }
     if picked >= 100 {
         if let Some(ip) = lan_ips.get((picked - 100) as usize) {
             copy_text_to_clipboard(hwnd, ip);

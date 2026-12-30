@@ -347,13 +347,7 @@ unsafe fn build_shell_link(task: &JumpListItem) -> Option<*mut ComObj> {
         task.icon_file.trim()
     };
     let icon = resolve_system_path(icon_src);
-    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let args = task
-        .args
-        .trim()
-        .replace("%SystemRoot%", &sysroot)
-        .replace("%systemroot%", &sysroot)
-        .replace("%windir%", &sysroot);
+    let args = expand_args(&task.args);
     let target_w = wide_z(&target);
     let args_w = wide_z(&args);
     let title_w = wide_z(task.title.trim());
@@ -424,7 +418,15 @@ unsafe fn build_shell_link(task: &JumpListItem) -> Option<*mut ComObj> {
     Some(sl)
 }
 
-fn resolve_system_path(name: &str) -> String {
+pub(crate) fn expand_args(raw: &str) -> String {
+    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    raw.trim()
+        .replace("%SystemRoot%", &sysroot)
+        .replace("%systemroot%", &sysroot)
+        .replace("%windir%", &sysroot)
+}
+
+pub(crate) fn resolve_system_path(name: &str) -> String {
     let p = Path::new(name);
     if p.is_absolute() && p.exists() {
         return name.to_string();

@@ -110,6 +110,12 @@ pub struct TaskManApp {
     #[cfg(windows)]
     pub jumplist: crate::jumplist::JumpListState,
 
+    // Taskbar quick-menu plugin settings state
+    #[cfg(all(windows, feature = "plugin-taskbar"))]
+    pub taskbar_cfg: crate::plugins::taskbar::config::TaskbarConfig,
+    #[cfg(all(windows, feature = "plugin-taskbar"))]
+    pub taskbar_icon_size_draft: String,
+
     // Modals
     pub run_task: RunTaskState,
     pub file_lock: FileLockState,
@@ -138,6 +144,7 @@ pub struct TaskManApp {
     tray_handle: Option<TrayHandle>,
     #[cfg(windows)]
     tray_rx: Option<mpsc::Receiver<TrayEvent>>,
+    plugins: Vec<crate::plugins::PluginEntry>,
     ui_waker: Option<cpui::Waker>,
     hide_requested: bool,
     allow_quit: bool,
@@ -176,6 +183,10 @@ impl TaskManApp {
             }
         };
         let hotkey_draft = cfg.global_hotkey.clone();
+        #[cfg(all(windows, feature = "plugin-taskbar"))]
+        let taskbar_cfg = crate::plugins::taskbar::config::TaskbarConfig::from_app(&cfg);
+        #[cfg(all(windows, feature = "plugin-taskbar"))]
+        let taskbar_icon_size_draft = taskbar_cfg.icon_size.to_string();
         let proc_sort = Some(if cfg.proc_sort_desc {
             Sort::descending(cfg.proc_sort_col)
         } else {
@@ -246,6 +257,10 @@ impl TaskManApp {
             pending_appearance: None,
             #[cfg(windows)]
             jumplist: crate::jumplist::JumpListState::default(),
+            #[cfg(all(windows, feature = "plugin-taskbar"))]
+            taskbar_cfg,
+            #[cfg(all(windows, feature = "plugin-taskbar"))]
+            taskbar_icon_size_draft,
             run_task: RunTaskState::default(),
             file_lock: FileLockState::default(),
             file_lock_rx: None,
@@ -265,6 +280,7 @@ impl TaskManApp {
             tray_handle: None,
             #[cfg(windows)]
             tray_rx: None,
+            plugins: Vec::new(),
             ui_waker: None,
             hide_requested: start_hidden,
             allow_quit: false,
@@ -1454,6 +1470,9 @@ impl App for TaskManApp {
         if self.tray_handle.is_none() {
             let (tx, rx) = mpsc::channel();
             let init_hk = parse_hotkey(&self.cfg.global_hotkey).ok().flatten();
+            let plugins = crate::plugins::start_all();
+            win::set_plugin_menu_labels(plugins.iter().map(|p| p.label.clone()).collect());
+            self.plugins = plugins;
             self.tray_handle = Some(win::init_tray_and_wake(tx, app.waker(), init_hk));
             self.tray_rx = Some(rx);
             win::apply_main_window_corners();
@@ -1562,6 +1581,9 @@ impl App for TaskManApp {
             if let Some(s) = &self.sampler {
                 s.stop();
             }
+            for p in self.plugins.drain(..) {
+                (p.stop)();
+            }
             self.cfg.save();
             #[cfg(windows)]
             self.tray_handle.take();
@@ -1621,6 +1643,19 @@ impl App for TaskManApp {
                         }
                         app.focus_window(Window::MAIN);
                     }
+                    TrayEvent::OpenJumpList => {
+                        self.page = Page::JumpList;
+                        if let Some(s) = &self.sampler {
+                            s.set_hidden(false);
+                            s.refresh_now();
+                        }
+                        app.focus_window(Window::MAIN);
+                    }
+                    TrayEvent::TogglePlugin(idx) => {
+                        if let Some(p) = self.plugins.get(idx) {
+                            (p.toggle)();
+                        }
+                    }
                     TrayEvent::RelaunchAdmin => {
                         self.trigger_relaunch_admin();
                     }
@@ -1640,6 +1675,9 @@ impl App for TaskManApp {
                         if let Some(s) = &self.sampler {
                             s.stop();
                         }
+                        for p in self.plugins.drain(..) {
+                            (p.stop)();
+                        }
                         self.cfg.save();
                         self.allow_quit = true;
                         self.tray_handle.take();
@@ -1655,6 +1693,9 @@ impl App for TaskManApp {
         if self.allow_quit || !self.cfg.close_to_tray {
             if let Some(s) = &self.sampler {
                 s.stop();
+            }
+            for p in self.plugins.drain(..) {
+                (p.stop)();
             }
             self.cfg.save();
             #[cfg(windows)]
