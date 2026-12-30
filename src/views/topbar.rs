@@ -1,4 +1,4 @@
-use cpui::{IconName, Tone, Ui};
+use cpui::{IconName, Shortcut, Tone, Ui};
 
 use crate::app::TaskManApp;
 use crate::format::fmt_uptime;
@@ -181,9 +181,14 @@ pub fn render(app: &mut TaskManApp, ui: &mut Ui<'_>, pal: Palette) {
                     _ => "搜索...",
                 };
                 ui.row().w(search_w).gap(4).items_center().children(|ui| {
-                    ui.text_input(&mut app.search)
+                    let search = ui
+                        .text_input(&mut app.search)
                         .placeholder(placeholder)
-                        .w_fill();
+                        .w_fill()
+                        .response();
+                    if ui.shortcut_pressed(Shortcut::command('f')) {
+                        ui.focus(&search);
+                    }
                     if !app.search.is_empty()
                         && ui
                             .button("清除")
