@@ -1,8 +1,8 @@
 # TaskMan · 原生 Windows 任务管理器
 
-> A lightweight, pure CPU-rendered native Windows Task Manager (~4.4 MB single binary, zero WebView2) built with Rust, CPUI 0.4.3, and the Argus backend.
+> A lightweight, pure CPU-rendered native Windows Task Manager (~5 MB single binary, zero WebView2) built with Rust, CPUI 0.4.3, and the Argus backend.
 
-**TaskMan** 是一款纯 CPU 渲染的原生 Windows 任务管理器（单文件约 4.4 MB，截图实测内存约 23 MB，无 WebView2、无浏览器运行时）。集进程分组管理、性能实时曲线、启动项统一管控、网络端口连接排查、文件占用解锁与系统集成于一体，支持浅色 / 深色 / 跟随系统主题、托盘常驻、自定义全局热键及接管 `Ctrl+Shift+Esc`。
+**TaskMan** 是一款纯 CPU 渲染的原生 Windows 任务管理器（单文件约 5 MB，截图实测内存约 23 MB，无 WebView2、无浏览器运行时）。集进程分组管理、性能实时曲线、启动项统一管控、网络端口连接排查、文件占用解锁与系统集成于一体，支持浅色 / 深色 / 跟随系统主题、托盘常驻、自定义全局热键及接管 `Ctrl+Shift+Esc`。
 
 - GitHub 仓库：<https://github.com/dhjz/taskman>
 - Releases 下载：<https://github.com/dhjz/taskman/releases>
